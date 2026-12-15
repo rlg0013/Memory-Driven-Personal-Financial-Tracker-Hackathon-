@@ -169,6 +169,8 @@ def ingest_batch(batch: SMSBatch):
 def ingest_single(sms: SingleSMS):
     """Parse and store a single SMS."""
     parsed = parse_sms(sms.text, sms.date)
+    if not parsed.get("amount"):
+        raise HTTPException(422, "Unrecognized transaction")
     result = store_transaction(parsed)
     return {"parsed": parsed, "memory": result}
 

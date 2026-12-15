@@ -40,7 +40,7 @@ RATE_LIMIT_MESSAGE = (
 
 
 def _format_inr(amount: float) -> str:
-    return f"Rs {amount:,.0f}"
+    return f"Rs {amount:,.2f}"
 
 
 def _extract_transactions(context: str) -> list[dict]:

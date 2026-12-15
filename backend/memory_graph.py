@@ -1,4 +1,7 @@
-import json
+import sqlite3
+from uuid import uuid4
+
+import ledger
 import os
 import re
 from collections import Counter, defaultdict
@@ -22,21 +25,7 @@ ESSENTIAL_CATEGORIES = {
 
 
 def _load_db() -> list[dict]:
-    try:
-        with open(LOCAL_DB_FILE, encoding="utf-8") as file:
-            records = json.load(file)
-    except FileNotFoundError:
-        if not os.path.isdir(os.path.dirname(LOCAL_DB_FILE)):
-            raise
-        return []
-    if not isinstance(records, list) or not all(isinstance(row, dict) for row in records):
-        raise ValueError("Invalid CatMoney record format")
-    return records
-
-
-def _save_db(db: list[dict]):
-    with open(LOCAL_DB_FILE, "w", encoding="utf-8") as file:
-        json.dump(db, file, indent=2)
+    return ledger.read(LOCAL_DB_FILE)
 
 
 def _extract_tag_value(tags: list[str], prefix: str, default: str | None = None) -> str | None:
@@ -44,11 +33,7 @@ def _extract_tag_value(tags: list[str], prefix: str, default: str | None = None)
     return match if match is not None else default
 
 
-def _parse_amount(text: str) -> float:
-    match = re.search(r"(?:₹|â‚¹|Rs\.?|INR)\s*([\d,]+(?:\.\d+)?)", text, re.IGNORECASE)
-    if not match:
-        return 0.0
-    return float(match.group(1).replace(",", ""))
+
 
 
 def _parse_goal_text(content: str) -> dict:
@@ -72,25 +57,19 @@ def _safe_date(date_str: str | None) -> datetime | None:
 
 
 def _format_currency(amount: float) -> str:
-    return f"Rs {amount:,.0f}"
+    return f"Rs {amount:,.2f}"
 
 
 def _memory_to_transaction(memory: dict) -> dict | None:
     if memory.get("category") != "transaction":
         return None
 
-    tags = memory.get("tags", [])
+    tx = memory["transaction"]
     transaction = {
-        "memory_id": memory.get("memory_id"),
-        "content": memory.get("content", ""),
-        "amount": _parse_amount(memory.get("content", "")),
-        "type": _extract_tag_value(tags, "type.", "debit"),
-        "category": _extract_tag_value(tags, "category.", "other"),
-        "merchant": _extract_tag_value(tags, "merchant.", "unknown"),
-        "date": _extract_tag_value(tags, "day.", "unknown"),
-        "month": _extract_tag_value(tags, "month.", "unknown"),
-        "week": _extract_tag_value(tags, "week.", "unknown"),
-        "timestamp": memory.get("timestamp"),
+        **tx, "memory_id": memory["memory_id"], "content": memory["content"],
+        "amount": tx["amount_paise"] / 100, "month": tx["date"][:7],
+        "week": _extract_tag_value(memory["tags"], "week.", "unknown"),
+        "timestamp": memory["timestamp"],
     }
     transaction["behavior_class"] = _classify_transaction(transaction)
     return transaction
@@ -192,59 +171,46 @@ def _connection_strength(transactions: list[dict]) -> list[dict]:
     ]
 
 
-def store_memory(content: str, tags: list[str], category: str = None) -> dict:
-    db = _load_db()
-    mem_id = f"mem_{len(db) + 1}"
-    mem = {
-        "memory_id": mem_id,
-        "content": content,
-        "tags": tags,
-        "category": category,
+def _record(content, tags, category):
+    return {
+        "memory_id": "mem_" + uuid4().hex,
+        "content": content, "tags": tags, "category": category,
         "timestamp": datetime.now().isoformat(),
     }
-    db.append(mem)
-    _save_db(db)
-    return {"memory_id": mem_id, "action": "created", "memory": mem}
 
 
-def store_transaction(tx: dict) -> dict:
-    merchant = (tx.get("merchant") or "unknown").lower().replace(" ", "_")
-    amount = tx.get("amount") or 0
-    category = tx.get("category") or "other"
-    tx_type = tx.get("type") or "debit"
-    date = tx.get("date") or datetime.now().strftime("%Y-%m-%d")
-    note = tx.get("context_note") or ""
+def store_memory(content, tags, category):
+    mem = _record(content, tags, category)
+    with ledger.connect(LOCAL_DB_FILE, write=True) as db:
+        ledger.insert(db, mem)
+    return {"memory_id": mem["memory_id"], "action": "created", "memory": mem}
 
-    try:
-        dt = datetime.strptime(date, "%Y-%m-%d")
-        week_tag = f"week.{dt.strftime('%G-W%V')}"
-    except ValueError:
-        week_tag = "week.unknown"
 
-    content = (
-        f"{tx_type.capitalize()} of ₹{amount:.0f} "
-        f"at {tx.get('merchant', 'unknown')} on {date}. "
-        f"Category: {category}. {note}"
-    ).strip()
-
+def _transaction_record(tx):
+    merchant = tx.get("merchant") or "Unknown"
+    day = tx["date"]
+    amount = ledger.paise(tx["amount"])
+    category = tx["category"]
+    direction = tx["type"]
+    fields = dict(amount_paise=amount, category=category, type=direction,
+                  merchant=merchant.lower().replace(" ", "_"), date=day)
     tags = [
-        f"type.{tx_type}",
-        f"category.{category}",
-        f"merchant.{merchant}",
-        f"month.{date[:7]}",
-        week_tag,
-        f"day.{date}",
+        f"type.{direction}", f"category.{category}", f"merchant.{fields['merchant']}",
+        f"month.{day[:7]}", "week." + datetime.fromisoformat(day).strftime("%G-W%V"), f"day.{day}",
     ]
+    content = (f"{direction.capitalize()} of ₹{amount // 100}.{amount % 100:02d} "
+               f"at {merchant} on {day}. Category: {category}.")
+    return _record(content, tags, "transaction"), fields
 
-    result = store_memory(content, tags, category="transaction")
-    print(f"  ✓ [{result.get('action')}] {content[:70]}…")
-    return result
+
+def store_transaction(tx):
+    return ingest_transactions([tx])[0]
 
 
 def store_goal(goal_text: str, target_amount: float = None, deadline: str = None) -> dict:
     content = f"User financial goal: {goal_text}"
     if target_amount:
-        content += f" Target savings: ₹{target_amount:.0f}."
+        content += f" Target savings: ₹{target_amount:.2f}."
     if deadline:
         content += f" Deadline: {deadline}."
     tags = ["type.goal"]
@@ -261,17 +227,14 @@ def store_life_event(event_text: str, event_date: str = None) -> dict:
     return store_memory(content, tags, category="life_event")
 
 
-def ingest_transactions(transactions: list[dict]) -> list[dict]:
-    stored = []
-    print(f"\n📥 Ingesting {len(transactions)} transactions locally…")
-    for tx in transactions:
-        try:
-            result = store_transaction(tx)
-            stored.append(result)
-        except Exception as error:
-            print(f"  ✗ Failed {tx.get('sms_id')}: {error}")
-    print(f"✅ Stored {len(stored)}/{len(transactions)} memories\n")
-    return stored
+def ingest_transactions(transactions):
+    results = []
+    with ledger.connect(LOCAL_DB_FILE, write=True) as db:
+        for tx in transactions:
+            record, fields = _transaction_record(tx)
+            ledger.insert(db, record, fields)
+            results.append({"memory_id": record["memory_id"], "action": "created", "memory": record})
+    return results
 
 
 def search(query: str, k: int = 10, keyword_filter=None, response_format: str = "interpreted") -> dict:
@@ -328,24 +291,19 @@ def get_recurring_patterns() -> str:
 
 
 def get_monthly_summary(month: str) -> dict:
-    transactions = [item for item in _get_transactions() if item.get("month") == month]
-
-    total_debit = sum(item["amount"] for item in transactions if item["type"] != "credit")
-    total_credit = sum(item["amount"] for item in transactions if item["type"] == "credit")
-    by_category: dict[str, float] = {}
-
-    for item in transactions:
-        if item["type"] == "credit":
-            continue
-        by_category[item["category"]] = by_category.get(item["category"], 0.0) + item["amount"]
-
+    rows = [tx for tx in _get_transactions() if tx["month"] == month]
+    categories = Counter()
+    credit = 0
+    for tx in rows:
+        if tx["type"] == "credit":
+            credit += tx["amount_paise"]
+        else:
+            categories[tx["category"]] += tx["amount_paise"]
+    debit = sum(categories.values())
     return {
-        "month": month,
-        "total_spent": round(total_debit, 2),
-        "total_income": round(total_credit, 2),
-        "net": round(total_credit - total_debit, 2),
-        "by_category": by_category,
-        "transaction_count": len(transactions),
+        "month": month, "total_spent": debit / 100, "total_income": credit / 100,
+        "net": (credit - debit) / 100, "transaction_count": len(rows),
+        "by_category": {name: value / 100 for name, value in categories.items()},
     }
 
 
@@ -737,5 +695,5 @@ def health_check() -> str:
     """Check local readability without creating a database or calling providers."""
     try:
         return "readable" if _load_db() else "empty"
-    except (OSError, ValueError):
+    except (OSError, ValueError, sqlite3.Error, TypeError):
         return "unreadable"

@@ -37,7 +37,8 @@ const formatCurrency = (value) =>
     new Intl.NumberFormat("en-IN", {
         style: "currency",
         currency: "INR",
-        maximumFractionDigits: 0,
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 2,
     }).format(value || 0);
 
 const getThemeVar = (name, fallback) => {

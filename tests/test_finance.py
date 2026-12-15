@@ -65,7 +65,6 @@ def test_reimport(client, seeded):
     assert [summary(client, m) for m in ("2026-01", "2026-02")] == before
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Day 5: storage rounds paise")
 def test_paise(client):
     client.post("/sms/single", json={
         "text": "INR 12.75 debited at ZOMATO", "date": "2026-03-01"
@@ -73,7 +72,6 @@ def test_paise(client):
     assert summary(client, "2026-03")["total_spent"] == 12.75
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Day 7: unrelated text creates a transaction")
 def test_unrelated_sms(client):
     response = client.post("/sms/single", json={"text": "hello", "date": "2026-03-01"})
     if response.status_code not in (400, 422):
