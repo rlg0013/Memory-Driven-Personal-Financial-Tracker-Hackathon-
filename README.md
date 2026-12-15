@@ -65,8 +65,29 @@ Invoke-RestMethod "$base/summary/2026-01"
 
 Refresh the dashboard. Expect 48 records across two months, with January spending
 of ₹31,363 and February spending of ₹36,594. Data persists after a restart.
-The local chat fallback can disagree with the dashboard. See the
-[release plan](RELEASE_PLAN.md) for known defects and test instructions.
+See the [release plan](RELEASE_PLAN.md) for Android testing plans and regression checks.
+
+## Understand the monthly totals
+
+- **Money in** and **money out** include every recorded credit and debit. Their
+  difference is net cash flow, which does not include an opening balance.
+- **Income** counts identified earnings. Refunds, cashback, transfers and other
+  unrecognized credits are shown separately. **Spent** counts gross purchases
+  and other non-transfer debits. Refunds are recorded when received and are
+  not matched back to the original purchase.
+- In **Import SMS → Edit → Cash flow**, check the rule and correct the result
+  before saving. UPI alone does not imply a transfer. Existing records use
+  merchant and category hints when no explicit classification is stored.
+  These are estimates from message wording. They cannot verify account ownership.
+- **What changed** ranks category changes by absolute amount against the previous
+  calendar month. Both months must have recorded spending. Missing periods are
+  not treated as zero.
+- Explicit monthly totals such as “How much did I spend in January 2026?” use
+  the local ledger. Other chat answers can use a different time range. For
+  the sample, January credits of ₹60,300 include ₹58,500 of income and a ₹1,800
+  refund. February credits of ₹62,450 include ₹61,200 of income and ₹1,250 cashback.
+  API clients that previously used `total_income` for all credits should use
+  `total_credits` instead.
 
 ## Import SMS from the dashboard
 

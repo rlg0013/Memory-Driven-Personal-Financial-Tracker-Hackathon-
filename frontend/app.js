@@ -183,7 +183,7 @@ async function requestDemo(preview) {
             return;
         }
         const spent = result.transactions.reduce((sum, tx) =>
-            sum + (tx.type === "debit" ? tx.amount_paise : 0), 0);
+            sum + (tx.flow === "spending" ? tx.amount_paise : 0), 0);
         summary.textContent = `${result.eligible} transactions with ${formatCurrency(spent / 100)} in spending. Loading saves them to this computer. Cancel to keep your ledger empty.`;
         confirm.disabled = !result.eligible;
     } catch {
@@ -242,12 +242,64 @@ async function loadDashboard(month) {
         document.getElementById("stat-income").innerText = formatCurrency(summary.total_income);
         document.getElementById("stat-spent").innerText = formatCurrency(summary.total_spent);
         document.getElementById("stat-net").innerText = formatCurrency(summary.net);
-        document.getElementById("stat-count").innerText = summary.transaction_count || "0";
+        renderCashFlow(summary);
 
         renderCategoryCharts(summary.by_category || {});
         renderCategoryCards(summary.by_category || {}, summary.total_spent || 0);
     } catch (error) {
         console.error("Dashboard load error", error);
+    }
+}
+
+function renderCashFlow(summary) {
+    const { total_credits: credits, total_debits: debits, by_flow: flow, spending_change: change } = summary;
+    const bars = document.getElementById("cash-bars");
+    const lines = document.getElementById("cash-lines");
+    bars.replaceChildren();
+    lines.replaceChildren();
+    document.getElementById("stat-count").textContent = summary.transaction_count + (summary.transaction_count === 1 ? " entry" : " entries");
+    const pair = (parent, name, value) => {
+        const row = document.createElement("div");
+        row.className = "cash-row";
+        const label = document.createElement("span");
+        label.textContent = name;
+        const amount = document.createElement("b");
+        amount.textContent = formatCurrency(value);
+        row.append(label, amount);
+        parent.append(row);
+        return row;
+    };
+    for (const [name, value, cls] of [["Money in", credits, "in"], ["Money out", debits, "out"]]) {
+        pair(bars, name, value);
+        const track = document.createElement("div");
+        track.className = "cash-track " + cls;
+        track.style.setProperty("--share", (100 * value / (Math.max(credits, debits) || 1)) + "%");
+        bars.append(track);
+    }
+    for (const [key, value] of Object.entries(flow)) {
+        if (!value) continue;
+        const sign = ["spending", "transfer_out"].includes(key) ? -1 : 1;
+        pair(lines, prettify(key), value * sign);
+    }
+    pair(lines, "Net cash flow", summary.net);
+    pair(lines, "Income less spending", summary.income_less_spending);
+
+    const panel = document.getElementById("change-panel");
+    panel.hidden = !change;
+    if (!change) return;
+    const delta = change.delta;
+    document.getElementById("change-heading").textContent = delta === 0 ? "Spending was unchanged" :
+        "Spending " + (delta > 0 ? "rose " : "fell ") + formatCurrency(Math.abs(delta));
+    document.getElementById("change-note").textContent = monthLabel(summary.month) + " compared with " +
+        monthLabel(change.previous) + " · Recorded spending only. Either month may be incomplete.";
+    const drivers = document.getElementById("change-drivers");
+    drivers.replaceChildren();
+    const scale = Math.abs(change.drivers[0]?.delta || 1);
+    for (const item of change.drivers) {
+        const row = pair(drivers, prettify(item.category), item.delta);
+        row.classList.add(item.delta > 0 ? "rise" : "fall");
+        if (item.delta > 0) row.lastChild.textContent = "+" + row.lastChild.textContent;
+        row.style.setProperty("--share", 100 * Math.abs(item.delta) / scale + "%");
     }
 }
 
@@ -447,7 +499,7 @@ function renderComparisonChart(janCategories, febCategories, monthNames) {
 function renderTimelineChart() {
     const dailySpend = {};
     allTransactions.forEach((transaction) => {
-        if (transaction.type === "debit") {
+        if (transaction.flow === "spending") {
             dailySpend[transaction.date] = (dailySpend[transaction.date] || 0) + transaction.amount;
         }
     });
@@ -516,10 +568,11 @@ async function loadTransactions(preferredMonth) {
             const row = tbody.insertRow();
             row.insertCell().textContent = tx.date;
             row.insertCell().textContent = prettify(tx.merchant).toUpperCase();
-            for (const [label, cls] of [[prettify(tx.category), "cat"], [tx.type, tx.type]]) {
+            for (const [label, cls] of [[prettify(tx.flow === "spending" ? tx.category : tx.type), "cat"], [prettify(tx.flow), tx.type]]) {
                 const badge = document.createElement("span");
                 badge.className = "badge badge-" + cls;
                 badge.textContent = label;
+                badge.title = tx.flow_reason;
                 row.insertCell().append(badge);
             }
             const amount = row.insertCell();

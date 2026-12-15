@@ -1981,3 +1981,60 @@ body[data-theme="light"] #sms-import #import-error { color: #a33624; }
     .import-foot button { width: auto; font-size: .84rem; padding: 8px 12px; }
     .import-body textarea, .sms-editor select, .sms-editor input { font-size: 16px; }
 }
+
+/* Ledger-backed monthly breakdown and category deltas */
+.cash-panel { grid-column: 1 / -1; }
+.cash-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 14px;
+    font-size: .91rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-soft);
+}
+.cash-row b { color: var(--text); }
+.cash-row span:first-child::first-letter { text-transform: uppercase; }
+#stat-count { font-size: .8rem; }
+#cash-bars .cash-row, #cash-details { margin-top: 16px; }
+.cash-track {
+    height: 7px;
+    margin-top: 7px;
+    border-radius: 10px;
+    background: var(--surface-line);
+    overflow: hidden;
+}
+.cash-track::before {
+    content: "";
+    display: block;
+    height: 100%;
+    width: var(--share);
+    background: var(--accent);
+    border-radius: inherit;
+}
+.cash-track.out::before { background: var(--accent-alt); }
+#cash-details summary { color: var(--accent); font-size: .9rem; font-weight: 700; cursor: pointer; }
+#cash-lines .cash-row { padding-top: 10px; }
+#cash-lines .cash-row:nth-last-child(2) { margin-top: 12px; border-top: 1px solid var(--surface-line); }
+.change-panel { margin-top: 24px; }
+.change-panel h3 { margin: 10px 0; font: 700 clamp(22px,3vw,32px)/1.15 Syne, sans-serif; }
+#change-note { font-size: .88rem; color: var(--text-soft); }
+#change-drivers { margin-top: 18px; display: grid; gap: 8px; }
+#change-drivers .cash-row {
+    position: relative;
+    isolation: isolate;
+    padding: 9px 12px;
+    border-radius: 10px;
+    overflow: hidden;
+}
+#change-drivers .cash-row::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: var(--share);
+    border-left: 3px solid var(--driver);
+    background: color-mix(in srgb, var(--driver) 12%, transparent);
+    z-index: -1;
+}
+.rise { --driver: var(--danger); }
+.fall { --driver: var(--success); }

@@ -8,6 +8,7 @@ Architecture:
 
 from __future__ import annotations
 
+import calendar
 import os
 import re
 import time
@@ -16,6 +17,7 @@ import httpx
 from config import EXTERNAL_AI
 
 from memory_graph import (
+    get_transaction_history,
     get_goals_context,
     get_monthly_summary,
     get_recurring_patterns,
@@ -43,39 +45,42 @@ def _format_inr(amount: float) -> str:
     return f"Rs {amount:,.2f}"
 
 
-def _extract_transactions(context: str) -> list[dict]:
-    transactions = []
-    for raw_line in context.splitlines():
-        line = raw_line.strip().lstrip("-").strip()
-        if not line:
-            continue
-
-        type_match = re.match(r"^(Debit|Credit)", line, re.IGNORECASE)
-        amount_match = re.search(r"(?:₹|Rs\.?|INR|â‚¹)\s*([\d,]+(?:\.\d+)?)", line, re.IGNORECASE)
-        merchant_match = re.search(r"at\s+(.+?)\s+on", line, re.IGNORECASE)
-        date_match = re.search(r"on\s+(\d{4}-\d{2}-\d{2})", line, re.IGNORECASE)
-        category_match = re.search(r"Category:\s*([\w_]+)", line, re.IGNORECASE)
-
-        if not amount_match:
-            continue
-
-        transactions.append(
-            {
-                "type": type_match.group(1).lower() if type_match else "debit",
-                "amount": float(amount_match.group(1).replace(",", "")),
-                "merchant": merchant_match.group(1) if merchant_match else "Unknown",
-                "date": date_match.group(1) if date_match else "--",
-                "category": (category_match.group(1).lower() if category_match else "other"),
-            }
-        )
-
-    return transactions
+def _monthly_answer(question):
+    """Keep explicit month totals deterministic even if an AI provider is configured."""
+    if not re.search(r"\b(spend|spent|spending|income|earn(?:ed)?|cashback|refunds?|transfers?|net|cash flow|credits?|debits?)\b", question, re.I):
+        return None
+    months = set(re.findall(r"\b(20\d\d-(?:0[1-9]|1[0-2]))\b", question))
+    for index in range(1, 13):
+        pattern = rf"\b(?:{calendar.month_name[index]}|{calendar.month_abbr[index]})\s+(20\d\d)\b"
+        months.update(f"{year}-{index:02d}" for year in re.findall(pattern, question, re.I))
+    if len(months) != 1:
+        return None
+    month = months.pop()
+    summary = get_monthly_summary(month)
+    if not summary["transaction_count"]:
+        return f"No transactions recorded for {month}."
+    flows = summary["by_flow"]
+    lines = [
+        f"**{month} · Recorded totals**",
+        f"Spending {_format_inr(summary['total_spent'])} · Income {_format_inr(summary['total_income'])}",
+        f"Credits {_format_inr(summary['total_credits'])} · Debits {_format_inr(summary['total_debits'])}",
+        f"Net cash flow {_format_inr(summary['net'])}",
+    ]
+    for key in ("refund", "cashback", "transfer_in", "transfer_out", "other_credit"):
+        if flows[key]:
+            lines.append(f"{key.replace('_', ' ').capitalize()} {_format_inr(flows[key])}")
+    change = summary["spending_change"]
+    if change and change["drivers"]:
+        top = change["drivers"][0]
+        lines.append(f"Largest spending change since {change['previous']}: "
+                     f"{top['category'].replace('_', ' ')} {_format_inr(top['delta'])}.")
+    return "\n".join(lines)
 
 
 def _top_categories(transactions: list[dict], limit: int = 3) -> list[tuple[str, float]]:
     totals: dict[str, float] = {}
     for tx in transactions:
-        if tx["type"] != "debit":
+        if tx["flow"] != "spending":
             continue
         totals[tx["category"]] = totals.get(tx["category"], 0.0) + tx["amount"]
     return sorted(totals.items(), key=lambda item: item[1], reverse=True)[:limit]
@@ -84,26 +89,28 @@ def _top_categories(transactions: list[dict], limit: int = 3) -> list[tuple[str,
 def _top_merchants(transactions: list[dict], limit: int = 3) -> list[tuple[str, float]]:
     totals: dict[str, float] = {}
     for tx in transactions:
-        if tx["type"] != "debit":
+        if tx["flow"] != "spending":
             continue
         totals[tx["merchant"]] = totals.get(tx["merchant"], 0.0) + tx["amount"]
     return sorted(totals.items(), key=lambda item: item[1], reverse=True)[:limit]
 
 
-def _local_finance_answer(question: str, spending_context: str, patterns: str) -> str:
-    transactions = _extract_transactions(spending_context)
-    debits = [tx for tx in transactions if tx["type"] == "debit"]
-    credits = [tx for tx in transactions if tx["type"] == "credit"]
-    total_spent = sum(tx["amount"] for tx in debits)
-    total_income = sum(tx["amount"] for tx in credits)
-    net = total_income - total_spent
+def _local_finance_answer(question: str, patterns: str) -> str:
+    transactions = get_transaction_history()
+    for tx in transactions:
+        tx["amount"] = tx["amount_paise"] / 100
+    total_spent = sum(tx["amount_paise"] for tx in transactions if tx["flow"] == "spending") / 100
+    total_income = sum(tx["amount_paise"] for tx in transactions if tx["flow"] == "income") / 100
+    net = sum(tx["amount_paise"] * (1 if tx["type"] == "credit" else -1) for tx in transactions) / 100
     top_categories = _top_categories(transactions)
     top_merchants = _top_merchants(transactions)
     q = question.lower()
 
-    lines = []
+    lines = ["**All recorded months**"]
 
     if "most" in q and ("spend" in q or "spent" in q):
+        if not top_categories:
+            lines.append("No spending recorded.")
         if top_categories:
             category, amount = top_categories[0]
             lines.append(f"**Biggest spending category:** {category.replace('_', ' ')} at {_format_inr(amount)}.")
@@ -112,7 +119,7 @@ def _local_finance_answer(question: str, spending_context: str, patterns: str) -
             lines.append(f"**Highest-spend merchant:** {merchant} at {_format_inr(amount)}.")
     elif "income" in q or "earn" in q:
         lines.append(f"**Total income tracked:** {_format_inr(total_income)}.")
-        lines.append(f"**Net position after spending:** {_format_inr(net)}.")
+        lines.append(f"**Net cash flow:** {_format_inr(net)}.")
     elif "save" in q or "savings" in q or "cut" in q:
         if top_categories:
             formatted = ", ".join(
@@ -232,6 +239,8 @@ def generate_monthly_report(month: str) -> dict:
         f"Here is the user's financial summary for {month}:\n"
         f"- Total Spent: Rs {summary.get('total_spent', 0)}\n"
         f"- Total Income: Rs {summary.get('total_income', 0)}\n"
+        f"- Flow breakdown: {summary['by_flow']}\n"
+        "Refunds, rewards and transfers are not earnings. Net includes all credits and debits.\n"
         f"- Net: Rs {summary.get('net', 0)}\n"
         f"- Categories: {summary.get('by_category', {})}\n"
         f"- Transaction Count: {summary.get('transaction_count', 0)}\n\n"
@@ -280,7 +289,7 @@ def detect_and_explain_patterns() -> dict:
     ]
     insights, error_code = _call_ai(messages)
     if not insights:
-        local_summary = _local_finance_answer("Summarize my spending patterns", hub_context, hub_context)
+        local_summary = _local_finance_answer("Summarize my spending patterns", hub_context)
         prefix = _local_notice(error_code)
         insights = f"{prefix}\n\n{local_summary}"
 
@@ -310,7 +319,7 @@ def create_savings_plan(goal_text: str, weeks: int = 6) -> str:
     if plan:
         return plan
 
-    local_plan = _local_finance_answer(f"How can I save for {goal_text}?", spending_context, "")
+    local_plan = _local_finance_answer(f"How can I save for {goal_text}?", "")
     prefix = _local_notice(error_code)
     return f"{prefix}\n\n{local_plan}"
 
@@ -333,9 +342,11 @@ def ask_catmoney(question: str, history: list = None) -> tuple[str, list]:
 
     messages.append({"role": "user", "content": question})
 
-    answer, error_code = _call_ai(messages)
+    answer = _monthly_answer(question)
     if not answer:
-        answer = _local_finance_answer(question, spending_context, patterns)
+        answer, error_code = _call_ai(messages)
+    if not answer:
+        answer = _local_finance_answer(question, patterns)
         answer = f"{_local_notice(error_code)}\n\n{answer}"
 
     clean_history.append({"role": "user", "content": question})

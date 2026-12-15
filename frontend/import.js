@@ -5,6 +5,8 @@ const reasons = {
     invalid_date: "Check the date",
     conflicting_dates: "Dates disagree",
     missing_merchant: "Add a merchant to the SMS",
+    unclear_direction: "Specify who sent or received the transfer",
+    invalid_flow: "Choose a compatible cash flow",
     invalid_category: "Choose a category",
     unrecognized_transaction: "No matching payment",
     multiple_transactions: "Split into separate messages",
@@ -39,7 +41,7 @@ export function parseSource(text, json = false) {
         const fail = field => { throw new Error("Message " + (index + 1) + " has an invalid " + field + "."); };
         if (!row || typeof row.text !== "string" || !row.text.trim() || row.text.length > 4096) fail("SMS text (1–4,096 characters)");
         const result = { text: row.text.trim() };
-        for (const [key, limit] of [["id", 200], ["date", 32], ["category", 40]]) {
+        for (const [key, limit] of [["id", 200], ["date", 32], ["category", 40], ["flow", 32]]) {
             if (row[key] == null) continue;
             if (typeof row[key] !== "string" || !row[key].trim() || row[key].length > limit) fail(key);
             result[key] = row[key];
@@ -112,7 +114,7 @@ export function setupImport(refresh) {
             count++;
             const tx = report.transactions[row.transaction];
             if (tx.type === "credit") income += tx.amount_paise;
-            else spent += tx.amount_paise;
+            else if (tx.flow === "spending") spent += tx.amount_paise;
         }
         const stats = get("stats");
         if (dirty) stats.textContent = "Recheck your edits before saving.";
@@ -144,7 +146,7 @@ export function setupImport(refresh) {
         };
         const info = element("div");
         info.append(element("strong", tx ? tx.merchant : "Message " + (index + 1)),
-            element("small", tx ? tx.date + " · " + tx.category.replaceAll("_", " ") : sms.text.slice(0, 90)));
+            element("small", tx ? tx.date + " · " + (tx.flow === "spending" ? tx.category : tx.flow).replaceAll("_", " ") : sms.text.slice(0, 90)));
         line.append(check, info);
         if (tx) line.append(element("b", (tx.type === "credit" ? "+" : "−") + money.format(tx.amount_paise / 100), tx.type));
         const status = element("span", reason(row), ready ? "ready" : "flag");
@@ -171,10 +173,18 @@ export function setupImport(refresh) {
             category.add(new Option("Auto-detect", ""));
             for (const name of report.categories) category.add(new Option(name.replaceAll("_", " "), name));
             category.value = sms.category || "";
+            const flow = element("select");
+            flow.add(new Option("Auto-detect", ""));
+            for (const name of (tx ? report.flows[tx.type] : Object.values(report.flows).flat())) {
+                flow.add(new Option(name.replaceAll("_", " "), name));
+            }
+            flow.value = sms.flow || "";
+            if (tx) editor.append(element("small", tx.flow_reason));
             for (const [field, input, caption] of [
                 ["text", text, "SMS · correct the merchant, amount or embedded date"],
                 ["date", date, "Date if missing from SMS"],
                 ["category", category, "Category"],
+                ["flow", flow, "Cash flow"],
             ]) {
                 const label = element("label", caption);
                 label.append(input);
@@ -295,7 +305,7 @@ export function setupImport(refresh) {
     back.onclick = () => {
         if (stage === "source") return dialog.close();
         if (edited) {
-            paste.value = messages.some(m => m.category || m.date || m.id || m.text?.includes("\n"))
+            paste.value = messages.some(m => m.category || m.flow || m.date || m.id || m.text?.includes("\n"))
                 ? JSON.stringify(messages, null, 2) : messages.map(m => m.text).join("\n");
             changed();
         }

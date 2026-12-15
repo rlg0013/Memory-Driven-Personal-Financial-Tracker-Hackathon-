@@ -1,8 +1,48 @@
 # CatMoney release plan
 
 December 15, 2026 through January 12, 2027. Each day ends when its check passes.
-The initial release targets a web app with user-initiated SMS import. Automatic
-inbox access and external memory integration are outside this release.
+The January release is a web checkpoint. Android is the next product target.
+Phone compatibility and Play distribution require separate verification.
+
+## Android delivery checklist
+
+The first physical target is **CMF Phone 1 running Android 15**.
+The app must work with the desktop turned off. Keep the web build as a reference
+and use the same synthetic transaction fixtures to verify both implementations.
+
+- [ ] Build a Kotlin/Compose prototype with a local Room ledger. Run the importer,
+  cash-flow rules, monthly charts and goals in airplane mode without desktop URLs,
+  a cloud account or AI credentials. Use integer paise and stable source IDs.
+- [ ] Register a [text share target](https://developer.android.com/develop/ui/compose/sharing/receive)
+  for supported messaging apps. Share an alert to CatMoney, preview the parsed
+  transaction and confirm once. Support a system file picker for batch history
+  and paste when the source app has no Share action.
+- [ ] Test opt-in automatic capture separately. Android restricts
+  [READ_SMS](https://developer.android.com/reference/android/Manifest.permission#READ_SMS)
+  even for directly distributed APKs. Verify installer eligibility and device
+  consent on each test target. Keep restricted permissions out of the base build.
+  Filter locally, discard OTPs
+  and unrelated content, deduplicate retries and route uncertain records to review.
+  Verify denied and revoked access leave sharing and file import usable.
+- [ ] Test on the CMF Phone 1, a Samsung and a second non-CMF vendor. Run the
+  proposed Android 10+ range on emulators including API 29, 33, 35 and the newest
+  stable API at release. Test small screens, large fonts, TalkBack, dark mode,
+  rotation, process death, battery restrictions, dual SIM, reboot and offline use.
+- [ ] Verify a signed upgrade preserves the ledger. Check local deletion, backup
+  policy, export and isolation across installs. Confirm raw messages never reach
+  analytics, crash logs or external AI. Record build, model, OS and results for
+  each device before publishing a supported-device list.
+- [ ] Deliver a [directly distributed](https://developer.android.com/distribute/marketing-tools/alternative-distribution)
+  signed APK to the owner for private testing, with version, SHA-256 checksum,
+  changelog and installation notes. Keep signing credentials out of Git.
+  Check regional verification requirements before broader distribution.
+  Google Play publication and its [SMS declaration](https://support.google.com/googleplay/android-developer/answer/10208820?hl=en)
+  are deferred. Require the 48-message fixture to
+  reconcile to ₹67,957 spending, zero extra rows on replay, and identical
+  balances after restart. Block rollout on crashes, unexplained differences or
+  lost records. Only list automatic access for verified configurations.
+
+## Web milestones
 
 | Day | Date | Work and completion check |
 | --- | --- | --- |
@@ -36,7 +76,7 @@ inbox access and external memory integration are outside this release.
 | 28 | Jan 11 | Finish setup instructions, architecture diagram, screenshots and a two-minute walkthrough. |
 | 29 | Jan 12 | Run release checks. Block real-data release on unresolved privacy, isolation or ledger defects. |
 
-## Day 1 verification
+## Regression checks
 
 From the repository root in PowerShell with Python 3.14 installed, run
 
@@ -48,6 +88,6 @@ python -m venv .venv
 
 Tests use temporary storage and synthetic messages. No running server or API key is required.
 Day 1 established three passing cases and five strict expected failures.
-Day 2 adds five dashboard and port checks. Run with
-`--runxfail` to expose the five defects as failures. Remove each marker when
-its fix lands. An unexpected pass fails the normal suite to prompt review.
+All five original defects have regression coverage and now pass, including
+the explicit January 2026 spending question. Day 15 still covers broader
+date ranges and conversational questions.

@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from datetime import datetime
 from uuid import uuid4
 
+import cashflow
 import ledger
 
 LOCAL_DB_FILE = os.path.join(os.path.dirname(__file__), "local_graph.json")
@@ -68,6 +69,12 @@ def _memory_to_transaction(memory: dict) -> dict | None:
         "week": _extract_tag_value(memory["tags"], "week.", "unknown"),
         "timestamp": memory["timestamp"],
     }
+    flow = _extract_tag_value(memory["tags"], "flow.")
+    if flow in cashflow.FLOWS[transaction["type"]]:
+        transaction["flow"] = flow
+        transaction["flow_reason"] = _extract_tag_value(memory["tags"], "reason.", "Recorded at import")
+    else:
+        cashflow.annotate(transaction)
     transaction["behavior_class"] = _classify_transaction(transaction)
     return transaction
 
@@ -78,8 +85,8 @@ def _classify_transaction(transaction: dict) -> str:
     amount = transaction["amount"]
     date = _safe_date(transaction["date"])
 
-    if transaction["type"] == "credit":
-        return "income"
+    if transaction["flow"] != "spending":
+        return transaction["flow"]
     if category in DISCRETIONARY_CATEGORIES:
         return "discretionary"
     if category in ESSENTIAL_CATEGORIES:
@@ -102,7 +109,7 @@ def _get_transactions() -> list[dict]:
 
 def get_transaction_history():
     return [
-        {key: tx[key] for key in ("date", "merchant", "category", "amount_paise", "type")}
+        {key: tx[key] for key in ("date", "merchant", "category", "amount_paise", "type", "flow", "flow_reason")}
         for tx in reversed(_get_transactions())
     ]
 
@@ -149,7 +156,7 @@ def _top_totals(transactions: list[dict], key: str, limit: int = 5, include_clas
     totals = defaultdict(float)
     counts = defaultdict(int)
     for tx in transactions:
-        if tx["type"] == "credit":
+        if tx["flow"] != "spending":
             continue
         if include_classes and tx["behavior_class"] not in include_classes:
             continue
@@ -162,7 +169,7 @@ def _top_totals(transactions: list[dict], key: str, limit: int = 5, include_clas
 def _connection_strength(transactions: list[dict]) -> list[dict]:
     pair_counter = Counter()
     for tx in transactions:
-        if tx["type"] == "credit":
+        if tx["flow"] != "spending":
             continue
         pair_counter[(f"merchant:{tx['merchant']}", f"category:{tx['category']}")] += 1
         pair_counter[(f"month:{tx['month']}", f"category:{tx['category']}")] += 1
@@ -196,12 +203,16 @@ def _transaction_record(tx):
     amount = tx["amount_paise"]
     category = tx["category"]
     direction = tx["type"]
+    if "flow" not in tx and direction in cashflow.FLOWS:
+        cashflow.annotate(tx, tx["raw"])
     fields = dict(amount_paise=amount, category=category, type=direction,
                   merchant=merchant.lower().replace(" ", "_"), date=day)
     tags = [
         f"type.{direction}", f"category.{category}", f"merchant.{fields['merchant']}",
         f"month.{day[:7]}", "week." + datetime.fromisoformat(day).strftime("%G-W%V"), f"day.{day}",
     ]
+    if "flow" in tx:
+        tags.extend(["flow." + tx["flow"], "reason." + tx["flow_reason"]])
     content = (f"{direction.capitalize()} of ₹{amount // 100}.{amount % 100:02d} "
                f"at {merchant} on {day}. Category: {category}.")
     return _record(content, tags, "transaction"), fields
@@ -277,12 +288,9 @@ def search_interpreted(query: str, k: int = 10, keyword_filter=None) -> str:
 
 
 def get_spending_context(category: str = None, month: str = None) -> str:
-    filters = []
-    if category:
-        filters.append(f"category\\.{category}")
-    if month:
-        filters.append(f"month\\.{month}")
-    return search_interpreted(f"spending {category or ''} {month or ''}", k=20, keyword_filter=filters if filters else None)
+    rows = [tx for tx in _get_transactions()
+            if (not category or tx["category"] == category) and (not month or tx["month"] == month)]
+    return "\n".join(f"- {tx['content']} Flow: {tx['flow']}." for tx in rows[-20:])
 
 
 def get_goals_context() -> str:
@@ -297,25 +305,15 @@ def get_recurring_patterns() -> str:
     transactions = _get_transactions()
     if not transactions:
         return "No dominant patterns found yet."
-    recent = transactions[-15:]
+    recent = [tx for tx in transactions if tx["flow"] == "spending"][-15:]
     return "\n".join([f"- {item.get('content')}" for item in recent])
 
 
 def get_monthly_summary(month: str) -> dict:
-    rows = [tx for tx in _get_transactions() if tx["month"] == month]
-    categories = Counter()
-    credit = 0
-    for tx in rows:
-        if tx["type"] == "credit":
-            credit += tx["amount_paise"]
-        else:
-            categories[tx["category"]] += tx["amount_paise"]
-    debit = sum(categories.values())
-    return {
-        "month": month, "total_spent": debit / 100, "total_income": credit / 100,
-        "net": (credit - debit) / 100, "transaction_count": len(rows),
-        "by_category": {name: value / 100 for name, value in categories.items()},
-    }
+    rows = _get_transactions()
+    summary = cashflow.summarize(rows, month)
+    summary["spending_change"] = cashflow.spending_change(rows, month)
+    return summary
 
 
 def get_memory_graph_data() -> dict:
@@ -345,6 +343,7 @@ def get_memory_graph_data() -> dict:
                 "merchant": tx["merchant"],
                 "amount": tx["amount"],
                 "month": tx["month"],
+                "flow": tx["flow"],
                 "behavior_class": tx["behavior_class"],
             },
         )
@@ -405,8 +404,8 @@ def get_memory_graph_data() -> dict:
     }
 
     edge_counts = Counter(edge["type"] for edge in edges)
-    category_counts = Counter(tx["category"] for tx in transactions if tx["type"] != "credit")
-    merchant_counts = Counter(tx["merchant"] for tx in transactions if tx["type"] != "credit")
+    category_counts = Counter(tx["category"] for tx in transactions if tx["flow"] == "spending")
+    merchant_counts = Counter(tx["merchant"] for tx in transactions if tx["flow"] == "spending")
 
     summary = {
         "total_nodes": len(nodes),
@@ -429,7 +428,7 @@ def get_memory_graph_data() -> dict:
 
 
 def get_overspending_analysis() -> dict:
-    transactions = [tx for tx in _get_transactions() if tx["type"] != "credit"]
+    transactions = [tx for tx in _get_transactions() if tx["flow"] == "spending"]
     months = _months_span(transactions)
     total_spend = sum(tx["amount"] for tx in transactions)
 
@@ -467,18 +466,18 @@ def get_overspending_analysis() -> dict:
             "severity": "high" if fixed_share >= 35 else "medium",
         },
         {
-            "title": "Discretionary leak",
+            "title": "Discretionary spending",
             "detail": f"{discretionary_share:.1f}% of debit spend is discretionary, led by {top_discretionary[0][0].replace('_', ' ') if top_discretionary else 'small purchases'}.",
             "severity": "high" if discretionary_share >= 25 else "medium",
         },
         {
-            "title": "Salary-week leakage",
-            "detail": f"{salary_window_share:.1f}% of spend happens between the 15th and 18th, which suggests your cash-outflow spikes right after income lands.",
+            "title": "Mid-month spending",
+            "detail": f"{salary_window_share:.1f}% of spend happens between the 15th and 18th, based on the recorded payment dates.",
             "severity": "high" if salary_window_share >= 30 else "low",
         },
         {
-            "title": "Month-end spike",
-            "detail": f"{month_end_share:.1f}% of spend happens on or after day 25, which signals end-of-month drift.",
+            "title": "Month-end spending",
+            "detail": f"{month_end_share:.1f}% of spend happens on or after day 25.",
             "severity": "medium" if month_end_share >= 15 else "low",
         },
     ]
@@ -502,7 +501,7 @@ def get_overspending_analysis() -> dict:
 
     summary = (
         f"Your spending pressure comes from a mix of fixed commitments ({fixed_share:.1f}% of debit spend) "
-        f"and discretionary leakage ({discretionary_share:.1f}%), with the largest controllable category being "
+        f"and discretionary spending ({discretionary_share:.1f}%), with the largest controllable category being "
         f"{top_discretionary[0][0].replace('_', ' ') if top_discretionary else 'small expenses'}."
     )
 
@@ -524,7 +523,7 @@ def get_overspending_analysis() -> dict:
         "monthly_totals": [{"month": month, "amount": amount} for month, amount in sorted(monthly_totals.items())],
         "timing_breakdown": [
             {"label": "Month-end", "share": round(month_end_share, 1)},
-            {"label": "Salary window", "share": round(salary_window_share, 1)},
+            {"label": "Mid-month", "share": round(salary_window_share, 1)},
             {"label": "Rest of month", "share": round(100 - month_end_share - salary_window_share, 1)},
         ],
         "behavior_split": [
@@ -557,14 +556,14 @@ def get_goal_reasoning(goal_text: str | None = None, target_amount: float | None
         }
 
     all_transactions = _get_transactions()
-    debit_transactions = [tx for tx in all_transactions if tx["type"] != "credit"]
-    credit_transactions = [tx for tx in all_transactions if tx["type"] == "credit"]
-    months = _months_span(debit_transactions)
+    debit_transactions = [tx for tx in all_transactions if tx["flow"] == "spending"]
+    credit_transactions = [tx for tx in all_transactions if tx["flow"] == "income"]
+    months = _months_span(all_transactions)
 
     total_spend = sum(tx["amount"] for tx in debit_transactions)
     total_income = sum(tx["amount"] for tx in credit_transactions)
     monthly_average_spend = total_spend / months
-    monthly_average_income = total_income / max(_months_span(credit_transactions), 1)
+    monthly_average_income = total_income / months
     discretionary_monthly = sum(tx["amount"] for tx in debit_transactions if tx["behavior_class"] == "discretionary") / months
     fixed_monthly = sum(tx["amount"] for tx in debit_transactions if tx["behavior_class"] == "fixed_commitment") / months
 
@@ -618,6 +617,7 @@ def get_goal_reasoning(goal_text: str | None = None, target_amount: float | None
                 "category": tx["category"],
                 "amount": tx["amount"],
                 "date": tx["date"],
+                "flow": tx["flow"],
                 "behavior_class": tx["behavior_class"],
             }
         )
@@ -639,7 +639,7 @@ def get_goal_reasoning(goal_text: str | None = None, target_amount: float | None
         f"Protect {_format_currency(weekly_target)} each week for {weeks_left} weeks.",
         f"Start by reducing {conflict_categories[0]['category'].replace('_', ' ')} by {_format_currency(conflict_categories[0]['suggested_cut'])} per month." if conflict_categories else "Start by reducing the biggest discretionary category first.",
         "Review repeat merchants before touching essentials or fixed commitments.",
-        "Use salary week as a no-spike zone so the goal money is moved out before it gets spent.",
+        "Review the target when a new income payment arrives.",
     ]
 
     return {

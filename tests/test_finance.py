@@ -54,7 +54,9 @@ def test_monthly_cash_flow(client, seeded, month, spent, credits, net):
     result = summary(client, month)
     assert result["transaction_count"] == 24
     assert result["total_spent"] == sum(result["by_category"].values()) == spent
-    assert result["total_income"] == credits
+    assert result["total_credits"] == credits
+    assert result["total_income"] == {"2026-01": 58500, "2026-02": 61200}[month]
+    assert result["total_debits"] == spent
     assert result["net"] == net
 
 
@@ -87,7 +89,6 @@ def test_embedded_date(client):
     assert summary(client, "2024-01")["total_spent"] == 500
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Day 15: offline chat ignores requested month")
 def test_january_chat(client, seeded):
     response = client.post("/chat", json={"question": "How much did I spend in January 2026?"})
     response.raise_for_status()
@@ -244,3 +245,94 @@ print(json.dumps([graph.get_transaction_history(), graph.get_monthly_summary("20
     assert len(rows) == totals["transaction_count"] == 2
     assert [row["amount_paise"] for row in rows] == [8000, 2535]
     assert totals["net"] == 54.65
+
+
+def test_sample_flow_reconciliation(client, seeded):
+    jan, feb = (summary(client, month) for month in ["2026-01", "2026-02"])
+    assert jan["by_flow"]["refund"] == 1800
+    assert feb["by_flow"]["cashback"] == 1250
+    assert jan["income_less_spending"] == 27137
+    assert feb["income_less_spending"] == 24606
+    assert jan["spending_change"] is None
+    changes = feb["spending_change"]
+    assert changes["delta"] == sum(d["delta"] for d in changes["drivers"]) == 5231
+    assert changes["drivers"][0] == {"category": "travel", "delta": 3780}
+    assert client.get("/report/2026-02").json()["summary"] == feb
+    goals = client.post("/goal/reasoning", json={}).json()
+    assert goals["summary"]["monthly_average_income"] == 59850
+    assert summary(client, "2026-03")["spending_change"] is None
+
+
+def test_transfers_and_other_credits(client):
+    inputs = [
+        "INR 1000 debited to SELF TRANSFER",
+        "INR 1000 credited from OWN ACCOUNT",
+        "INR 110.71 debited via UPI to UBER",
+        "INR 12.41 credited from STORE. Refund processed.",
+        "INR 0.23 credited from BANK. Cashback.",
+        "INR 90 credited from FRIEND",
+        "INR 500 credited to SALARY",
+    ]
+    batch = {"messages": [{"text": text, "date": "2026-03-01"} for text in inputs]}
+    result = client.post("/sms/ingest", json=batch).json()
+    assert result["stored"] == len(inputs)
+    assert [tx["flow"] for tx in result["transactions"]] == [
+        "transfer_out", "transfer_in", "spending", "refund", "cashback", "other_credit", "income",
+    ]
+    data = summary(client, "2026-03")
+    assert data["total_spent"] == 110.71
+    assert data["by_category"] == {"travel": 110.71}
+    assert data["total_income"] == 500
+    assert data["total_credits"] == 1602.64
+    assert data["total_debits"] == 1110.71
+    assert data["net"] == 491.93
+    assert data["income_less_spending"] == 389.29
+    assert client.get("/overspending").json()["monthly_totals"] == [{"month": "2026-03", "amount": 110.71}]
+    assert client.post("/goal/reasoning", json={}).json()["summary"]["monthly_average_spend"] == 110.71
+    assert len(client.get("/transactions").json()) == len(inputs)
+
+
+def test_flow_override_and_direction_guard(client):
+    message = {"text": "INR 1400 debited to FRIEND on 2026-03-01", "flow": "transfer_out"}
+    assert client.post("/sms/ingest?preview=true", json={"messages": [message]}).json()["eligible"] == 1
+    assert client.post("/sms/single", json=message).status_code == 200
+    assert client.get("/transactions").json()[0]["flow_reason"] == "Selected during import"
+    assert summary(client, "2026-03")["total_spent"] == 0
+    assert summary(client, "2026-03")["net"] == -1400
+    invalid = dict(message, flow="income")
+    assert client.post("/sms/single", json=invalid).status_code == 422
+    assert client.post("/sms/ingest", json={"messages": [invalid]}).json()["review"] == 1
+
+
+def test_month_report_uses_ledger_even_with_provider(client, seeded, monkeypatch):
+    monkeypatch.setattr(agent, "_call_ai", lambda *args: pytest.fail("Unnecessary AI request"))
+    answer = client.post("/chat", json={"question": "Explain my spending for Feb 2026"}).json()["answer"]
+    for value in ("36,594.00", "61,200.00", "1,250.00", "25,856.00", "3,780.00"):
+        assert value in answer
+    assert "No transactions" in client.post("/chat", json={"question": "Income 2025-12"}).json()["answer"]
+
+
+def test_calendar_boundary_and_missing_month(client):
+    for day, merchant in [("2025-12-20", "UBER"), ("2026-01-01", "ZOMATO"), ("2026-03-15", "UBER")]:
+        client.post("/sms/single", json={"text": f"Rs 12.34 paid at {merchant}", "date": day}).raise_for_status()
+    change = summary(client, "2026-01")["spending_change"]
+    assert change["previous"] == "2025-12"
+    assert change["delta"] == 0
+    assert sorted(row["delta"] for row in change["drivers"]) == [-12.34, 12.34]
+    assert summary(client, "2026-03")["spending_change"] is None
+    assert client.get("/summary/2026-13").status_code == 422
+
+
+@pytest.mark.parametrize("clause,flow", [
+    ("transferred to FRIEND", "transfer_out"),
+    ("transferred from FRIEND", "transfer_in"),
+    ("debited via UPI to ZOMATO", "spending"),
+    ("credited from FRIEND", "other_credit"),
+    ("credited to SALARY REFUND", "refund"),
+    ("credited to SALARY CASHBACK", "cashback"),
+])
+def test_flow_wording(client, clause, flow):
+    payload = {"text": f"INR 25.01 {clause} on 2026-03-12"}
+    row = client.post("/sms/single", json=payload).raise_for_status().json()["parsed"]
+    assert row["flow"] == flow
+    assert client.get("/transactions").json()[0]["flow"] == flow

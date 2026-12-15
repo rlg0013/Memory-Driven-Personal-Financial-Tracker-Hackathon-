@@ -16,6 +16,7 @@ from agent import (
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+import cashflow
 from config import ROOT, server_port
 from memory_graph import (
     NonEmptyLedger,
@@ -73,6 +74,7 @@ _sessions: dict[str, list] = {}
 
 
 class SMSItem(BaseModel):
+    flow: Optional[str] = Field(default=None, max_length=32)
     id: Optional[str] = Field(default=None, pattern=r"\S", max_length=200)
     text: str = Field(max_length=4096)
     date: Optional[str] = Field(default=None, max_length=32)
@@ -84,6 +86,7 @@ class SMSBatch(BaseModel):
 
 
 class SingleSMS(BaseModel):
+    flow: Optional[str] = Field(default=None, max_length=32)
     id: Optional[str] = Field(default=None, pattern=r"\S", max_length=200)
     text: str = Field(max_length=4096)
     date: Optional[str] = None
@@ -197,6 +200,9 @@ def _import_batch(batch, preview, require_empty=False):
                 if sms.category not in categories:
                     raise SMSIssue("invalid_category")
                 tx["category"] = sms.category
+            if sms.flow and sms.flow not in cashflow.FLOWS[tx["type"]]:
+                raise SMSIssue("invalid_flow")
+            cashflow.annotate(tx, sms.text, sms.flow)
         except SMSIssue as issue:
             row.update(action=issue.action, reason=str(issue))
             continue
@@ -220,6 +226,7 @@ def _import_batch(batch, preview, require_empty=False):
         "review": actions.count("review"), "actions": actions, "results": rows,
         "transactions": parsed,
         "categories": categories,
+        "flows": cashflow.FLOWS,
     }
 
 
@@ -230,6 +237,9 @@ def ingest_single(sms: SingleSMS):
         parsed = parse_sms(sms.text, sms.date)
     except SMSIssue as issue:
         raise HTTPException(422, {"action": issue.action, "reason": str(issue)}) from issue
+    if sms.flow and sms.flow not in cashflow.FLOWS[parsed["type"]]:
+        raise HTTPException(422, "invalid_flow")
+    cashflow.annotate(parsed, sms.text, sms.flow)
     parsed["sms_id"] = sms.id
     result = store_transaction(parsed)
     if result["action"] in {"conflict", "legacy_match"}:
@@ -263,6 +273,8 @@ def monthly_summary(month: str):
     """
     try:
         return get_monthly_summary(month)
+    except (ValueError, OverflowError) as error:
+        raise HTTPException(422, "Expected YYYY-MM") from error
     except Exception as e:
         raise HTTPException(500, str(e))
 

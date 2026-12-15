@@ -114,41 +114,46 @@
                         <section class="dashboard-card dashboard-command">
                             <div class="command-top">
                                 <article class="panel panel-balance spotlight-panel">
-                                    <p class="panel-label">Net balance</p>
+                                    <p class="panel-label">Net cash flow</p>
                                     <h2 id="stat-net">Rs 0</h2>
-                                    <p class="panel-trend">Live from your selected month</p>
+                                    <p class="panel-trend">Credits minus debits, including transfers</p>
                                 </article>
 
                                 <div class="stats-grid">
                                     <article class="panel stat-panel">
                                         <p class="panel-label">Income</p>
                                         <strong id="stat-income">Rs 0</strong>
-                                        <p>Tracked credits in the memory store.</p>
+                                        <p>Excludes refunds, rewards and transfers.</p>
                                     </article>
 
                                     <article class="panel stat-panel">
                                         <p class="panel-label">Spent</p>
                                         <strong id="stat-spent">Rs 0</strong>
-                                        <p>All debit events in this window.</p>
+                                        <p>Before refunds, excluding transfers.</p>
                                     </article>
 
-                                    <article class="panel stat-panel wide-panel">
-                                        <div>
-                                            <p class="panel-label">Memories stored</p>
-                                            <strong id="stat-count">0</strong>
-                                            <p>Transaction nodes available for retrieval.</p>
+                                    <article class="panel cash-panel">
+                                        <div class="cash-row">
+                                            <p class="panel-label">Cash movement</p>
+                                            <span id="stat-count"></span>
                                         </div>
-                                        <div class="bar-list" aria-hidden="true">
-                                            <span style="--fill:88%"></span>
-                                            <span style="--fill:61%"></span>
-                                            <span style="--fill:46%"></span>
-                                        </div>
+                                        <div id="cash-bars"></div>
+                                        <details id="cash-details">
+                                            <summary>How the totals add up</summary>
+                                            <div id="cash-lines"></div>
+                                        </details>
                                     </article>
                                 </div>
                             </div>
                         </section>
                     </div>
 
+                    <article class="panel change-panel" id="change-panel" hidden>
+                        <p class="panel-label">What changed</p>
+                        <h3 id="change-heading"></h3>
+                        <p id="change-note"></p>
+                        <div id="change-drivers"></div>
+                    </article>
                     <div class="dashboard-grid">
                         <article class="panel panel-chart">
                             <div class="section-heading">
@@ -536,7 +541,7 @@
                                             <th>Date</th>
                                             <th>Merchant</th>
                                             <th>Category</th>
-                                            <th>Type</th>
+                                            <th>Cash flow</th>
                                             <th>Amount</th>
                                         </tr>
                                     </thead>
@@ -555,7 +560,7 @@
                             <div>
                                 <p class="eyebrow">Assistant</p>
                                 <h2>Ask CatMoney anything</h2>
-                                <p class="subtitle"><span class="ai-status" role="status">Checking AI…</span> · Answers use recent transactions. Check exact monthly totals in Overview.</p>
+                                <p class="subtitle"><span class="ai-status" role="status">Checking AI…</span> · Ask about a specific month, such as “How much did I spend in January 2026?”</p>
                             </div>
                         </header>
 

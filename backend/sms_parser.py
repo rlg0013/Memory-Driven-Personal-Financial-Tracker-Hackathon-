@@ -48,7 +48,7 @@ FORMATS = ("%Y-%m-%d", "%d-%m-%Y", "%d-%m-%y", "%d-%b-%Y", "%d-%b-%y", "%d-%B-%Y
 CURRENCY = r"(?:₹|\bINR|\bRs\.?)\s*"
 NUMBER = r"(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3}|\d+)(?:\.\d{1,2})?"
 MONEY = CURRENCY + rf"({NUMBER})(?![\w]|[.,]\d)"
-VERB = r"\b(debited|credited|paid|spent|deducted|received|withdrawn)\b"
+VERB = r"\b(debited|credited|paid|spent|deducted|received|withdrawn|transferred)\b"
 BEFORE = re.compile(MONEY + r"\s*(?:has been |was |is )?" + VERB, re.I)
 AFTER = re.compile(VERB + r"\s+(?:(?:by|of|with|for)\s+)?" + MONEY, re.I)
 MERCHANT = re.compile(
@@ -112,9 +112,15 @@ def parse_sms(text: str, date: str = None) -> dict:
     if not merchant_match:
         raise SMSIssue("missing_merchant")
     merchant = merchant_match[1].strip().upper()
+    credit = verb.lower() in {"credited", "received"}
+    if verb.lower() == "transferred":
+        destination = merchant_match[0].lower()
+        if not destination.startswith(("to ", "from ")):
+            raise SMSIssue("unclear_direction")
+        credit = destination.startswith("from ")
     category = next((cat for key, cat in CATEGORY_MAP.items() if key in merchant), "other")
     return {
         "raw": text, "amount": amount / 100, "amount_paise": amount,
-        "type": "credit" if verb.lower() in {"credited", "received"} else "debit",
+        "type": "credit" if credit else "debit",
         "merchant": merchant, "category": category, "date": booked, "parsed_by": "local",
     }
