@@ -68,6 +68,36 @@ of ₹31,363 and February spending of ₹36,594. Data persists after a restart.
 The local chat fallback can disagree with the dashboard. See the
 [release plan](RELEASE_PLAN.md) for known defects and test instructions.
 
+## Import SMS from the dashboard
+
+1. Choose **Import SMS** on Overview or Transactions. Use synthetic data only.
+2. Paste one alert per line, try the example, or choose a UTF-8 TXT or JSON
+   file up to 2 MB. JSON accepts an array or the bundled `{"messages":[...]}`
+   format. Each object needs `text`. Optional fields are `id`, `date` and
+   `category`. Keep IDs stable across imports.
+3. Choose **Review messages**. Uncheck unwanted rows. To correct a row, choose
+   **Edit**, correct the amount or merchant in the message, supply a missing
+   date or pick a category. **Recheck changes** runs a fresh preview.
+4. Confirm the selected count and totals before choosing **Save**. Closing
+   before saving discards the draft. The receipt separates saved, skipped and
+   rejected messages. Skipped includes duplicates, conflicts, unchecked rows
+   and unresolved review items. Open the details for individual reasons.
+5. Choose **View transactions** to check the ledger. Overview includes the
+   imported months. Insights compares the two most recent recorded months.
+
+Example TXT input
+
+```text
+₹450.75 debited at ZOMATO on 2026-03-14
+INR 2500 credited to SALARY on 2026-03-15
+Rs 120 paid at UBER
+```
+
+The third message needs a date. Preview and confirmation are separate requests.
+Confirmation rechecks duplicates inside the database transaction, so another
+import can reduce the number saved. If a save times out, preview again with
+the same inputs before retrying.
+
 ## Import rules
 
 Use `POST /sms/ingest?preview=true` with the same JSON shape as the sample to
@@ -81,7 +111,7 @@ be supplied separately or embedded as ISO or day-first dates.
 
 Source IDs are unique within the local profile. Changed text or dates under an
 existing ID trigger a conflict. Different IDs can represent identical purchases.
-For `POST /sms/single` without an ID, CatMoney uses a fingerprint of normalized
+For single or batch messages without IDs, CatMoney uses a fingerprint of normalized
 text and booking date. Reuse the same ID strategy across imports to avoid
 double counting. No raw SMS body is saved by the importer.
 
@@ -120,5 +150,6 @@ Shell variables take precedence. Restart after changes.
 GitHub Actions checks pushes and pull requests with Python 3.14 and Node 24.
 Run `python -m pytest -q -rx` after installing `requirements-dev.txt` in your
 active virtual environment. From the repository root run
-`npm.cmd --prefix frontend ci` followed by `npm.cmd --prefix frontend run build`.
+`npm.cmd --prefix frontend ci`, `npm.cmd --prefix frontend test` and
+`npm.cmd --prefix frontend run build`.
 The build verifies that the generated dashboard references a real JavaScript bundle.

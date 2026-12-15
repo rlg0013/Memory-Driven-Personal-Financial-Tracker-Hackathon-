@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from config import ROOT, server_port
 from memory_graph import (
     NonEmptyLedger,
+    get_transaction_history,
     get_goal_reasoning,
     get_memory_graph_data,
     get_monthly_summary,
@@ -32,7 +33,7 @@ from memory_graph import (
     store_transaction,
 )
 from pydantic import BaseModel, Field
-from sms_parser import SMSIssue, parse_sms
+from sms_parser import CATEGORY_MAP, SMSIssue, parse_sms
 
 app = FastAPI(
     title="CatMoney",
@@ -59,6 +60,11 @@ def dashboard_script():
 def dashboard_style():
     return FileResponse(FRONTEND / "style.css", media_type="text/css", headers=REVALIDATE)
 
+
+@app.get("/dashboard/import.js", include_in_schema=False)
+def import_script():
+    return FileResponse(FRONTEND / "import.js", media_type="text/javascript", headers=REVALIDATE)
+
 # Simple in-memory session store (swap with Redis for production)
 _sessions: dict[str, list] = {}
 
@@ -67,13 +73,14 @@ _sessions: dict[str, list] = {}
 
 
 class SMSItem(BaseModel):
-    id: str = Field(pattern=r"\S", max_length=200)
+    id: Optional[str] = Field(default=None, pattern=r"\S", max_length=200)
     text: str = Field(max_length=4096)
-    date: Optional[str] = None
+    date: Optional[str] = Field(default=None, max_length=32)
+    category: Optional[str] = Field(default=None, max_length=40)
 
 
 class SMSBatch(BaseModel):
-    messages: list[SMSItem] = Field(max_length=1000)
+    messages: list[SMSItem] = Field(min_length=1, max_length=1000)
 
 
 class SingleSMS(BaseModel):
@@ -154,6 +161,12 @@ def stats():
 # ── SMS ingestion ─────────────────────────────────────────────────────────────
 
 
+@app.get("/transactions")
+def transactions(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return get_transaction_history()
+
+
 @app.post("/sms/ingest")
 def ingest_batch(batch: SMSBatch, preview: bool = False):
     """Check each SMS. Preview rolls back all writes, including within-batch duplicates."""
@@ -174,15 +187,21 @@ def _import_batch(batch, preview, require_empty=False):
     rows = []
     parsed = []
     accepted = []
-    for sms in batch.messages:
-        row = {"id": sms.id}
+    categories = sorted(set(CATEGORY_MAP.values()) | {"other"})
+    for index, sms in enumerate(batch.messages):
+        row = {"id": sms.id, "index": index}
         rows.append(row)
         try:
             tx = parse_sms(sms.text, sms.date)
+            if sms.category is not None:
+                if sms.category not in categories:
+                    raise SMSIssue("invalid_category")
+                tx["category"] = sms.category
         except SMSIssue as issue:
             row.update(action=issue.action, reason=str(issue))
             continue
         tx["sms_id"] = sms.id
+        row["transaction"] = len(parsed)
         parsed.append(tx)
         accepted.append(row)
 
@@ -200,6 +219,7 @@ def _import_batch(batch, preview, require_empty=False):
         "legacy_matches": actions.count("legacy_match"), "rejected": actions.count("rejected"),
         "review": actions.count("review"), "actions": actions, "results": rows,
         "transactions": parsed,
+        "categories": categories,
     }
 
 

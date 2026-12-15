@@ -177,3 +177,70 @@ def test_demo_preview_and_confirmation(client):
     assert client.post("/sms/demo?preview=false").json()["stored"] == 48
     assert client.post("/sms/demo?preview=false").status_code == 409
     assert summary(client, "2026-02")["total_spent"] == 36594
+
+
+def test_review_indices_and_selection(client):
+    rows = [
+        {"text": "hello"},
+        {"text": "₹450.75 debited at ZOMATO on 2026-03-14"},
+        {"text": "INR 2500 credited to SALARY on 2026-03-15"},
+        {"text": "Rs 120 paid at UBER"},
+    ]
+    preview = client.post("/sms/ingest?preview=true", json={"messages": rows}).json()
+    assert preview["actions"] == ["rejected", "eligible", "eligible", "review"]
+    assert preview["results"][1]["transaction"] == 0
+    assert preview["results"][2]["transaction"] == 1
+    rows[3].update(date="2026-03-16", category="other")
+    preview = client.post("/sms/ingest?preview=true", json={"messages": rows}).json()
+    assert preview["eligible"] == 3
+    assert client.get("/transactions").json() == []
+    selected = {"messages": [rows[1], rows[3]]}
+    assert client.post("/sms/ingest", json=selected).json()["stored"] == 2
+    assert client.post("/sms/ingest", json=selected).json()["duplicates"] == 2
+    history = client.get("/transactions").json()
+    assert [t["amount_paise"] for t in history] == [12000, 45075]
+    assert history[0]["category"] == "other"
+    assert summary(client, "2026-03")["net"] == -570.75
+
+
+def test_untrusted_category_and_empty_batch(client):
+    bad = {"text": "INR 40 spent at STORE on 2026-03-12", "category": "<b>custom</b>"}
+    assert client.post("/sms/ingest", json={"messages": [bad]}).json()["review"] == 1
+    assert client.post("/sms/ingest", json={"messages": []}).status_code == 422
+    assert client.get("/transactions").json() == []
+
+
+def test_preview_commit_race_and_full_history(client, seeded):
+    batch = {"messages": [{"id": str(i), "text": "INR 0.01 paid at CAFE on 2026-04-03"} for i in range(5)]}
+    assert client.post("/sms/ingest?preview=true", json=batch).json()["eligible"] == 5
+    client.post("/sms/single", json=batch["messages"][0]).raise_for_status()
+    result = client.post("/sms/ingest", json=batch).json()
+    assert (result["stored"], result["duplicates"]) == (4, 1)
+    assert len(client.get("/transactions").json()) == 53
+    assert summary(client, "2026-04")["total_spent"] == 0.05
+
+
+def test_import_survives_a_fresh_python_process(client):
+    import subprocess
+
+    payload = {"messages": [
+        {"text": "INR 25.35 paid at UBER on 2026-04-01"},
+        {"text": "INR 80 credited to STORE on 2026-04-02"},
+    ]}
+    result = client.post("/sms/ingest", json=payload).raise_for_status().json()
+    assert result["stored"] == 2
+    probe = """
+import json
+import sys
+import memory_graph as graph
+graph.LOCAL_DB_FILE = sys.argv[1]
+print(json.dumps([graph.get_transaction_history(), graph.get_monthly_summary("2026-04")]))
+"""
+    output = subprocess.check_output(
+        [sys.executable, "-c", probe, memory_graph.LOCAL_DB_FILE],
+        cwd=ROOT / "backend", text=True, timeout=15,
+    )
+    rows, totals = json.loads(output)
+    assert len(rows) == totals["transaction_count"] == 2
+    assert [row["amount_paise"] for row in rows] == [8000, 2535]
+    assert totals["net"] == 54.65

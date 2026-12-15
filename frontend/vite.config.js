@@ -9,7 +9,7 @@ export default defineConfig(({ mode }) => {
         base: "./",
         server: {
             proxy: {
-                "^/(health|summary|patterns|search|memory-graph|overspending|goal|chat|sms)(/|$|[?])": target,
+                "^/(health|summary|patterns|search|memory-graph|overspending|goal|chat|sms|transactions)(/|$|[?])": target,
             },
         },
     };

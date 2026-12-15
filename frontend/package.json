@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "test": "node --test import.test.js",
     "dev": "vite",
     "build": "vite build && node check-build.js",
     "preview": "vite preview"

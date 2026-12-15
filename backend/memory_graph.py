@@ -100,6 +100,13 @@ def _get_transactions() -> list[dict]:
     return sorted(transactions, key=lambda item: (item.get("date", ""), item.get("timestamp", "")))
 
 
+def get_transaction_history():
+    return [
+        {key: tx[key] for key in ("date", "merchant", "category", "amount_paise", "type")}
+        for tx in reversed(_get_transactions())
+    ]
+
+
 def _get_goals() -> list[dict]:
     goals = []
     for memory in _load_db():

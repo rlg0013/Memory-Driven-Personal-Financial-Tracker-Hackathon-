@@ -76,10 +76,10 @@ def test_dashboard_and_api_share_server():
         page = client.get("/dashboard/")
         assert page.status_code == 200
         assert page.headers["cache-control"] == "no-cache"
-        for path in ("app.js", "style.css"):
+        for path in ("app.js", "style.css", "import.js"):
             assert client.get(f"/dashboard/{path}").headers["cache-control"] == "no-cache"
         assert 'src="app.js"' in page.text
-        for path in ("app.js", "style.css", "assets/logo1.jpeg", "assets/money_bg.jpeg"):
+        for path in ("app.js", "import.js", "style.css", "assets/logo1.jpeg", "assets/money_bg.jpeg"):
             client.get(f"/dashboard/{path}").raise_for_status()
         assert client.get("/health").is_success
         assert client.get("/dashboard/.env").status_code == 404

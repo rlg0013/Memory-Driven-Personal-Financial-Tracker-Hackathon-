@@ -1,3 +1,4 @@
+import { setupImport } from "./import.js";
 const API_URL = window.location.origin;
 const CATEGORY_COLORS = {
     food_delivery: "#d96c47",
@@ -121,10 +122,15 @@ document.addEventListener("DOMContentLoaded", () => {
     checkHealth();
     window.setInterval(checkHealth, 30000);
     window.addEventListener("focus", checkHealth);
-    loadDashboard("2026-01");
+    setupImport(month => {
+        loadTransactions(month);
+        checkHealth();
+        loadMemoryGraphFeature();
+        loadOverspendingFeature();
+        document.getElementById("patterns-content").textContent = "Transactions changed. Refresh insights to include them.";
+    });
     fetchPatterns();
     loadTransactions();
-    loadInsightsCharts();
     loadMemoryGraphFeature();
     loadOverspendingFeature();
     loadGoalReasoningFeature();
@@ -222,7 +228,9 @@ async function checkHealth() {
     });
 }
 
+let dashboardRequest = 0;
 async function loadDashboard(month) {
+    const request = ++dashboardRequest;
     try {
         const response = await fetch(`${API_URL}/summary/${month}`);
         if (!response.ok) {
@@ -230,6 +238,7 @@ async function loadDashboard(month) {
         }
 
         const summary = await response.json();
+        if (request !== dashboardRequest) return;
         document.getElementById("stat-income").innerText = formatCurrency(summary.total_income);
         document.getElementById("stat-spent").innerText = formatCurrency(summary.total_spent);
         document.getElementById("stat-net").innerText = formatCurrency(summary.net);
@@ -347,14 +356,24 @@ async function fetchPatterns() {
     }
 }
 
+function monthLabel(month) {
+    return new Date(month + "-01T00:00:00").toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+}
+
 async function loadInsightsCharts() {
+    const months = Array.from(document.getElementById("month-select").options, option => option.value);
+    const latest = months.at(-1);
+    const earlier = months.at(-2) || new Date(Date.UTC(Number(latest.slice(0, 4)), Number(latest.slice(5)) - 2, 1)).toISOString().slice(0, 7);
     try {
-        const [jan, feb] = await Promise.all([
-            fetch(`${API_URL}/summary/2026-01`).then((response) => response.json()),
-            fetch(`${API_URL}/summary/2026-02`).then((response) => response.json()),
-        ]);
-        renderTopSpending(jan.by_category || {}, feb.by_category || {});
-        renderComparisonChart(jan.by_category || {}, feb.by_category || {});
+        const labels = [earlier, latest].map(monthLabel);
+        const [a, b] = await Promise.all([earlier, latest].map(async month => {
+            const response = await fetch(API_URL + "/summary/" + month);
+            if (!response.ok) throw new Error("Could not load monthly totals");
+            return (await response.json()).by_category;
+        }));
+        document.getElementById("comparison-title").textContent = labels.join(" vs ");
+        renderTopSpending(a, b);
+        renderComparisonChart(a, b, labels);
         renderTimelineChart();
     } catch (error) {
         console.error("Insights chart error", error);
@@ -387,7 +406,7 @@ function renderTopSpending(janCategories, febCategories) {
     `).join("");
 }
 
-function renderComparisonChart(janCategories, febCategories) {
+function renderComparisonChart(janCategories, febCategories, monthNames) {
     const categoryKeys = [...new Set([...Object.keys(janCategories), ...Object.keys(febCategories)])];
     const labels = categoryKeys.map((key) => prettify(key));
     const janValues = categoryKeys.map((key) => janCategories[key] || 0);
@@ -403,8 +422,8 @@ function renderComparisonChart(janCategories, febCategories) {
         data: {
             labels,
             datasets: [
-                { label: "January", data: janValues, backgroundColor: "rgba(31, 111, 95, 0.78)", borderRadius: 8, borderSkipped: false, barThickness: 16 },
-                { label: "February", data: febValues, backgroundColor: "rgba(201, 108, 55, 0.82)", borderRadius: 8, borderSkipped: false, barThickness: 16 },
+                { label: monthNames[0], data: janValues, backgroundColor: "rgba(31, 111, 95, 0.78)", borderRadius: 8, borderSkipped: false, barThickness: 16 },
+                { label: monthNames[1], data: febValues, backgroundColor: "rgba(201, 108, 55, 0.82)", borderRadius: 8, borderSkipped: false, barThickness: 16 },
             ],
         },
         options: {
@@ -471,69 +490,45 @@ function renderTimelineChart() {
     });
 }
 
-async function loadTransactions() {
+let ledgerRequest = 0;
+async function loadTransactions(preferredMonth) {
+    const request = ++ledgerRequest;
+    const tbody = document.getElementById("transactions-body");
     try {
-        allTransactions = [];
-        const searchResponse = await fetch(`${API_URL}/search`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ query: "all transactions debit credit", k: 50 }),
-        });
-        const searchData = await searchResponse.json();
-        const tbody = document.getElementById("transactions-body");
-        const lines = (searchData.result || "").split("\n").filter((line) => line.trim().startsWith("-"));
-
-        if (!lines.length) {
-            tbody.innerHTML = '<tr><td colspan="5" class="loader">No transactions found. Ingest SMS data first.</td></tr>';
-            return;
+        const response = await fetch(API_URL + "/transactions");
+        if (!response.ok) throw new Error("Ledger unavailable");
+        const records = await response.json();
+        if (request !== ledgerRequest) return;
+        allTransactions = records.map(tx => ({ ...tx, amount: tx.amount_paise / 100 }));
+        const select = document.getElementById("month-select");
+        const months = [...new Set(records.map(row => row.date.slice(0, 7)))].sort();
+        if (months.length) {
+            select.replaceChildren(...months.map(month => new Option(monthLabel(month), month)));
+            select.value = months.includes(preferredMonth) ? preferredMonth : months.at(-1);
         }
-
-        const transactions = [];
-        lines.forEach((line) => {
-            const transaction = parseTransactionLine(line.replace(/^-\s*/, ""));
-            if (transaction) {
-                transactions.push(transaction);
-                allTransactions.push(transaction);
+        loadDashboard(select.value);
+        loadInsightsCharts();
+        tbody.replaceChildren();
+        if (!records.length) {
+            tbody.innerHTML = '<tr><td colspan="5" class="loader">No transactions yet. Import SMS to get started.</td></tr>';
+        }
+        for (const tx of allTransactions) {
+            const row = tbody.insertRow();
+            row.insertCell().textContent = tx.date;
+            row.insertCell().textContent = prettify(tx.merchant).toUpperCase();
+            for (const [label, cls] of [[prettify(tx.category), "cat"], [tx.type, tx.type]]) {
+                const badge = document.createElement("span");
+                badge.className = "badge badge-" + cls;
+                badge.textContent = label;
+                row.insertCell().append(badge);
             }
-        });
-
-        transactions.sort((a, b) => b.date.localeCompare(a.date));
-        tbody.innerHTML = transactions.map((transaction) => `
-            <tr class="fade-in">
-                <td>${transaction.date}</td>
-                <td><strong>${transaction.merchant}</strong></td>
-                <td><span class="badge badge-cat">${prettify(transaction.category)}</span></td>
-                <td><span class="badge badge-${transaction.type}">${transaction.type === "credit" ? "Credit" : "Debit"}</span></td>
-                <td style="font-weight:800;color:${transaction.type === "credit" ? "var(--success)" : "var(--danger)"}">
-                    ${transaction.type === "credit" ? "+" : "-"}${formatCurrency(transaction.amount)}
-                </td>
-            </tr>
-        `).join("");
-
-        renderTimelineChart();
+            const amount = row.insertCell();
+            amount.textContent = (tx.type === "credit" ? "+" : "−") + formatCurrency(tx.amount);
+            amount.style.color = tx.type === "credit" ? "var(--success)" : "var(--danger)";
+        }
     } catch (error) {
-        console.error("Transaction load error", error);
-        document.getElementById("transactions-body").innerHTML = '<tr><td colspan="5" class="loader">Error loading transactions.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="5" class="loader">Ledger unavailable. Refresh to retry.</td></tr>';
     }
-}
-
-function parseTransactionLine(text) {
-    const typeMatch = text.match(/^(Debit|Credit)/i);
-    const amountMatch = text.match(/(?:₹|â‚¹|Rs\.?|INR)?\s*([\d,]+(?:\.\d+)?)/i);
-    const merchantMatch = text.match(/at\s+(.+?)\s+on/i);
-    const dateMatch = text.match(/on\s+(\d{4}-\d{2}-\d{2})/i);
-    const categoryMatch = text.match(/Category:\s*([\w_]+)/i);
-    if (!amountMatch) {
-        return null;
-    }
-
-    return {
-        type: typeMatch ? typeMatch[1].toLowerCase() : "debit",
-        amount: Number.parseFloat(amountMatch[1].replace(/,/g, "")),
-        merchant: merchantMatch ? merchantMatch[1] : "Unknown",
-        date: dateMatch ? dateMatch[1] : "--",
-        category: categoryMatch ? categoryMatch[1].toLowerCase() : "other",
-    };
 }
 
 async function loadMemoryGraphFeature() {

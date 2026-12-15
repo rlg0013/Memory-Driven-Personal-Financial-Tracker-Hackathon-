@@ -89,8 +89,12 @@
                                 </div>
                             </div>
 
-                            <div id="demo-start" hidden>
+                            <div class="import-links">
+                                <button type="button" class="primary-button" data-import><i class="fa-solid fa-arrow-up-from-bracket" aria-hidden="true"></i>Import SMS</button>
+                                <div id="demo-start" hidden>
                                 <button type="button" class="secondary-link" id="preview-demo">Preview sample transactions</button>
+                                </div>
+                            </div>
                                 <dialog id="demo-dialog" aria-labelledby="demo-title">
                                     <p class="panel-label">Synthetic data · January and February 2026</p>
                                     <h2 id="demo-title">Try CatMoney</h2>
@@ -100,7 +104,6 @@
                                         <button class="primary-button" id="load-demo" disabled>Load sample data</button>
                                     </div>
                                 </dialog>
-                            </div>
                             <div class="feature-row">
                                 <span>Contextual answers</span>
                                 <span>Linked memory reasoning</span>
@@ -228,7 +231,7 @@
                                 <div class="section-heading">
                                     <div>
                                         <p class="panel-label">Monthly view</p>
-                                        <h3>January vs February</h3>
+                                        <h3 id="comparison-title">Monthly comparison</h3>
                                     </div>
                                 </div>
                                 <div class="chart-container compact-chart">
@@ -516,6 +519,7 @@
                                 <h2>Transaction history</h2>
                                 <p class="subtitle">Review recent transactions by merchant, category and date.</p>
                             </div>
+                            <button type="button" class="primary-button" data-import>Import SMS</button>
                         </header>
 
                         <article class="panel full-width">
@@ -575,6 +579,50 @@
         </div>
     </div>
 
+    <dialog id="sms-import" aria-labelledby="import-title">
+        <div class="import-head">
+            <div>
+                <p class="panel-label" id="import-step">Step 1 of 3 · Add messages</p>
+                <h2 id="import-title" tabindex="-1">Import bank SMS</h2>
+            </div>
+            <button type="button" id="import-close" aria-label="Close import">×</button>
+        </div>
+        <div class="import-body">
+            <section id="import-source">
+                <p>Use synthetic messages only. CatMoney checks them locally and saves transactions only after you confirm.</p>
+                <label for="import-paste">Paste messages <small>One SMS per line</small></label>
+                <textarea id="import-paste" spellcheck="false" rows="5" placeholder="₹450 debited at ZOMATO on 2026-03-14&#10;INR 2500 credited to SALARY on 2026-03-15"></textarea>
+                <div class="import-source-tools">
+                    <button class="import-link" id="import-example">Try an example</button>
+                    <small id="import-count" role="status"></small>
+                </div>
+                <button id="import-drop" type="button">
+                    <i class="fa-solid fa-file-arrow-up" aria-hidden="true"></i>
+                    <span><strong>Choose a file</strong> or drop it here<br><small>UTF-8 TXT or JSON · Up to 2 MB and 1,000 messages</small></span>
+                </button>
+                <input hidden type="file" accept=".txt,.json" id="import-file">
+                <details><summary>Supported formats</summary>
+                    <p>Use one SMS per line in a text file, or a JSON array of objects with text and optional id, date and category. CatMoney also accepts a messages object like the sample file.</p>
+                    <code>[{"id":"a1","text":"Rs 120 paid at UBER","date":"2026-03-14"}]</code>
+                    <p>Keep the same IDs on repeat imports. Without IDs, identical messages on the same date count once.</p>
+                </details>
+            </section>
+            <section id="import-review" hidden>
+                <p id="import-stats" role="status"></p>
+                <div id="import-rows"></div>
+            </section>
+            <section id="import-receipt" hidden>
+                <div id="import-totals"></div>
+                <p id="import-result"></p>
+                <details id="import-reasons"><summary>Skipped and rejected messages</summary><ol></ol></details>
+            </section>
+            <p id="import-error" role="alert"></p>
+        </div>
+        <div class="import-foot">
+            <button class="secondary-link" id="import-back">Cancel</button>
+            <button class="primary-button" id="import-next">Review messages</button>
+        </div>
+    </dialog>
     <script type="module" src="app.js"></script>
 </body>
 </html>
