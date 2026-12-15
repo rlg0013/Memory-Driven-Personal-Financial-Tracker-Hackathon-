@@ -49,3 +49,45 @@ def test_invalid_migration_rolls_back_and_can_retry(legacy):
     assert graph.health_check() == "unreadable"
     legacy.write_bytes(snapshot)
     assert len(graph._load_db()) == 3
+
+
+def test_legacy_match_is_flagged(legacy):
+    from sms_parser import parse_sms
+
+    tx = parse_sms("INR 12.75 debited at STORE on 2026-01-02")
+    assert graph.store_transaction(tx)["action"] == "legacy_match"
+    assert graph.get_monthly_summary("2026-01")["transaction_count"] == 1
+
+
+def test_failed_write_is_atomic(legacy):
+    from sms_parser import parse_sms
+
+    tx = parse_sms("INR 5 debited at UBER on 2026-01-02")
+    with pytest.raises(sqlite3.IntegrityError):
+        graph.ingest_transactions([tx, dict(tx, sms_id="bad", type="invalid")])
+    assert graph.get_monthly_summary("2026-01")["transaction_count"] == 1
+    assert graph.store_transaction(tx)["action"] == "created"
+
+
+def test_migrate_full_legacy_demo_and_prevent_replay(legacy):
+    from sms_parser import parse_sms
+
+    source = Path(__file__).resolve().parents[1] / "data/mock_sms.json"
+    messages = json.loads(source.read_text(encoding="utf-8"))["messages"]
+    rows = []
+    transactions = []
+    for i, sms in enumerate(messages):
+        tx = parse_sms(sms["text"], sms["date"])
+        transactions.append(dict(tx, sms_id=sms["id"]))
+        rows.append({
+            "memory_id": f"mem_{i+1}", "category": "transaction",
+            "content": f"{tx['type'].capitalize()} of ₹{tx['amount']:.0f} at {tx['merchant']} on {tx['date']}.",
+            "tags": ["type." + tx["type"], "day." + tx["date"], "category." + tx["category"],
+                     "merchant." + tx["merchant"].lower().replace(" ", "_")],
+        })
+    legacy.write_text(json.dumps(rows))
+    assert graph.get_monthly_summary("2026-01")["total_spent"] == 31363
+    assert graph.get_monthly_summary("2026-02")["total_spent"] == 36594
+    results = graph.ingest_transactions(transactions)
+    assert all(row["action"] == "legacy_match" for row in results)
+    assert len(graph._get_transactions()) == 48

@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from config import ROOT, server_port
 from memory_graph import (
+    NonEmptyLedger,
     get_goal_reasoning,
     get_memory_graph_data,
     get_monthly_summary,
@@ -31,7 +32,7 @@ from memory_graph import (
     store_transaction,
 )
 from pydantic import BaseModel, Field
-from sms_parser import parse_sms, parse_sms_batch
+from sms_parser import SMSIssue, parse_sms
 
 app = FastAPI(
     title="CatMoney",
@@ -67,17 +68,17 @@ _sessions: dict[str, list] = {}
 
 class SMSItem(BaseModel):
     id: str = Field(pattern=r"\S", max_length=200)
-    text: str
+    text: str = Field(max_length=4096)
     date: Optional[str] = None
 
 
 class SMSBatch(BaseModel):
-    messages: list[SMSItem]
+    messages: list[SMSItem] = Field(max_length=1000)
 
 
 class SingleSMS(BaseModel):
     id: Optional[str] = Field(default=None, pattern=r"\S", max_length=200)
-    text: str
+    text: str = Field(max_length=4096)
     date: Optional[str] = None
 
 
@@ -155,34 +156,65 @@ def stats():
 
 @app.post("/sms/ingest")
 def ingest_batch(batch: SMSBatch, preview: bool = False):
-    """Parse and store a batch of SMS messages locally."""
-    sms_list = [{"id": s.id, "text": s.text, "date": s.date} for s in batch.messages]
-    parsed = parse_sms_batch(sms_list)
-    results = ingest_transactions(parsed, preview=preview)
-    actions = [r["action"] for r in results]
+    """Check each SMS. Preview rolls back all writes, including within-batch duplicates."""
+    return _import_batch(batch, preview)
+
+
+@app.post("/sms/demo")
+def demo(preview: bool = True):
+    """Preview synthetic data or explicitly load it into an empty ledger."""
+    batch = SMSBatch.model_validate_json((ROOT / "data/mock_sms.json").read_bytes())
+    try:
+        return _import_batch(batch, preview, require_empty=True)
+    except NonEmptyLedger as error:
+        raise HTTPException(409, "Demo data requires an empty ledger.") from error
+
+
+def _import_batch(batch, preview, require_empty=False):
+    rows = []
+    parsed = []
+    accepted = []
+    for sms in batch.messages:
+        row = {"id": sms.id}
+        rows.append(row)
+        try:
+            tx = parse_sms(sms.text, sms.date)
+        except SMSIssue as issue:
+            row.update(action=issue.action, reason=str(issue))
+            continue
+        tx["sms_id"] = sms.id
+        parsed.append(tx)
+        accepted.append(row)
+
+    results = ingest_transactions(parsed, preview=preview, require_empty=require_empty)
+    for row, result in zip(accepted, results, strict=True):
+        action = result["action"]
+        row["action"] = "eligible" if preview and action == "created" else action
+    actions = [row["action"] for row in rows]
+    for tx in parsed:
+        tx.pop("raw")
     return {
-        "parsed": len(parsed),
-        "stored": 0 if preview else actions.count("created"),
-        "preview": preview,
-        "eligible": actions.count("created"),
-        "duplicates": actions.count("duplicate"),
-        "conflicts": actions.count("conflict"),
-        "legacy_matches": actions.count("legacy_match"),
-        "actions": ["eligible" if preview and a == "created" else a for a in actions],
+        "parsed": len(parsed), "stored": actions.count("created"),
+        "preview": preview, "eligible": actions.count("eligible") + actions.count("created"),
+        "duplicates": actions.count("duplicate"), "conflicts": actions.count("conflict"),
+        "legacy_matches": actions.count("legacy_match"), "rejected": actions.count("rejected"),
+        "review": actions.count("review"), "actions": actions, "results": rows,
         "transactions": parsed,
     }
 
 
 @app.post("/sms/single")
 def ingest_single(sms: SingleSMS):
-    """Parse and store a single SMS."""
-    parsed = parse_sms(sms.text, sms.date)
-    if not parsed.get("amount"):
-        raise HTTPException(422, "Unrecognized transaction")
+    """Only save an unambiguous, completed transaction."""
+    try:
+        parsed = parse_sms(sms.text, sms.date)
+    except SMSIssue as issue:
+        raise HTTPException(422, {"action": issue.action, "reason": str(issue)}) from issue
     parsed["sms_id"] = sms.id
     result = store_transaction(parsed)
     if result["action"] in {"conflict", "legacy_match"}:
         raise HTTPException(409, result["action"])
+    parsed.pop("raw")
     return {"parsed": parsed, "memory": result}
 
 

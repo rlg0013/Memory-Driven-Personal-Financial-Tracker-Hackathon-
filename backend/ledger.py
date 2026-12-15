@@ -32,7 +32,7 @@ CREATE TABLE records (
 
 def paise(value):
     amount = Decimal(str(value)) * 100
-    if not amount.is_finite() or not 0 < amount <= 999_999_999_999_99 or amount != int(amount):
+    if not amount.is_finite() or not 0 < amount <= 99_999_999_999_999 or amount != int(amount):
         raise ValueError("Expected a positive INR amount with at most two decimal places")
     return int(amount)
 
@@ -78,6 +78,8 @@ def _initialize(db, source):
         row.setdefault("memory_id", "mem_" + uuid4().hex)
         row.setdefault("timestamp", datetime.now().isoformat())
         row.setdefault("content", "")
+        if not all(isinstance(row[k], str) for k in ("content", "timestamp", "memory_id")):
+            raise ValueError("Invalid legacy record fields")
         tags = row.setdefault("tags", [])
         if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
             raise ValueError("Invalid legacy tags")

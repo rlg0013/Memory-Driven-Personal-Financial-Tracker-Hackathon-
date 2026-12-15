@@ -1,33 +1,9 @@
-import json
+"""Conservative local parsing. Only completed, dated transactions enter the ledger."""
 import re
 from datetime import datetime
 
-from config import EXTERNAL_AI
-from memory_graph import search, search_interpreted
+from ledger import paise
 
-# ── Regex patterns ────────────────────────────────────────────────────────────
-
-DEBIT_RE = [
-    r"INR\s?([\d,]+\.?\d*)\s+debited",
-    r"Rs\.?\s?([\d,]+\.?\d*)\s+debited",
-    r"debited\s+(?:by|of)?\s+(?:INR|Rs\.?)\s?([\d,]+\.?\d*)",
-    r"(?:INR|Rs\.?)\s?([\d,]+\.?\d*)\s+(?:spent|paid|deducted)",
-]
-
-CREDIT_RE = [
-    r"INR\s?([\d,]+\.?\d*)\s+credited",
-    r"Rs\.?\s?([\d,]+\.?\d*)\s+credited",
-    r"(?:received|credit(?:ed)?)\s+(?:INR|Rs\.?)\s?([\d,]+\.?\d*)",
-]
-
-MERCHANT_RE = [
-    r"(?:at|to|via UPI to)\s+([A-Z][A-Z0-9\s&\-]+?)(?:\s+on|\s+Avl|\s+Ref|\.|\n|$)",
-    r"(?:for|towards)\s+([A-Z][A-Z0-9\s&\-]+?)(?:\s+on|\s+Avl|\.|$)",
-]
-
-BALANCE_RE = r"Avl\.?\s*Bal(?:ance)?[:\s]+(?:INR|Rs\.?)\s?([\d,]+\.?\d*)"
-
-# Static category map — fast lookup for known merchants
 CATEGORY_MAP = {
     "ZOMATO": "food_delivery",
     "SWIGGY": "food_delivery",
@@ -67,195 +43,78 @@ CATEGORY_MAP = {
     "MEDPLUS": "healthcare",
 }
 
-
-def _regex_parse(text: str) -> dict:
-    result = {
-        "amount": None,
-        "type": None,
-        "merchant": None,
-        "category": None,
-        "balance": None,
-    }
-
-    for pat in DEBIT_RE:
-        m = re.search(pat, text, re.IGNORECASE)
-        if m:
-            result["amount"] = float(m.group(1).replace(",", ""))
-            result["type"] = "debit"
-            break
-
-    if not result["amount"]:
-        for pat in CREDIT_RE:
-            m = re.search(pat, text, re.IGNORECASE)
-            if m:
-                result["amount"] = float(m.group(1).replace(",", ""))
-                result["type"] = "credit"
-                break
-
-    for pat in MERCHANT_RE:
-        m = re.search(pat, text, re.IGNORECASE)
-        if m:
-            result["merchant"] = m.group(1).strip().upper()
-            break
-
-    bal_m = re.search(BALANCE_RE, text, re.IGNORECASE)
-    if bal_m:
-        result["balance"] = float(bal_m.group(1).replace(",", ""))
-
-    # Static category lookup
-    if result["merchant"]:
-        for key, cat in CATEGORY_MAP.items():
-            if key in result["merchant"]:
-                result["category"] = cat
-                break
-
-    return result
+DATE = re.compile(r"\b(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}[- ](?:[A-Za-z]{3,9})[- ]\d{2,4})\b")
+FORMATS = ("%Y-%m-%d", "%d-%m-%Y", "%d-%m-%y", "%d-%b-%Y", "%d-%b-%y", "%d-%B-%Y")
+CURRENCY = r"(?:₹|\bINR|\bRs\.?)\s*"
+NUMBER = r"(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3}|\d+)(?:\.\d{1,2})?"
+MONEY = CURRENCY + rf"({NUMBER})(?![\w]|[.,]\d)"
+VERB = r"\b(debited|credited|paid|spent|deducted|received|withdrawn)\b"
+BEFORE = re.compile(MONEY + r"\s*(?:has been |was |is )?" + VERB, re.I)
+AFTER = re.compile(VERB + r"\s+(?:(?:by|of|with|for)\s+)?" + MONEY, re.I)
+MERCHANT = re.compile(
+    r"\b(?:at|to|from|for|towards)\s+(?!(?:a/c|acct|account|your|rs\.?|inr|upi)\b)"
+    r"([a-z][a-z0-9 &'-]{0,79}?)(?=\s+(?:on|via|ref|avl|available|bal|upi|txn|at)\b|[.,;]|$)", re.I
+)
 
 
-def _local_categorize(merchant: str) -> str | None:
-    """
-    Ask local storage if it already knows this merchant's category.
-    Uses the interpreted search — if local storage has seen this merchant
-    before, it returns a summary that includes the category.
-    """
-    try:
-        result = search_interpreted(
-            query=f"What category is {merchant}? What kind of merchant or service is it?",
-            k=5,
-            keyword_filter=f"merchant\\.{merchant.lower().replace(' ', '_')}",
-        )
-        if result and "No relevant memories" not in result:
-            # Simple heuristic: look for known category names in the summary
-            for cat in [
-                "food_delivery",
-                "groceries",
-                "shopping",
-                "entertainment",
-                "travel",
-                "fitness",
-                "emi",
-                "income",
-                "utilities",
-                "healthcare",
-            ]:
-                if cat.replace("_", " ") in result.lower() or cat in result.lower():
-                    return cat
-    except Exception:
-        pass
-    return None
+class SMSIssue(ValueError):
+    def __init__(self, reason, action="review"):
+        self.action = action
+        super().__init__(reason)
 
 
-def _llm_enrich(text: str, partial: dict) -> dict:
-    """
-    Last resort: use Claude to fill missing fields.
-    Only called when regex AND local storage both fail to find category/merchant.
-    """
-    try:
-        from anthropic import Anthropic
+def _date(value):
+    normalized = value.replace("/", "-").replace(" ", "-")
+    for fmt in FORMATS:
+        try:
+            return datetime.strptime(normalized, fmt).date().isoformat()
+        except ValueError:
+            continue
+    raise SMSIssue("invalid_date")
 
-        client = Anthropic()
 
-        prompt = f"""Parse this Indian bank SMS and return ONLY a JSON object.
-
-SMS: "{text}"
-
-Known so far: amount={partial.get("amount")}, type={partial.get("type")}, merchant={partial.get("merchant")}
-
-Return JSON with these exact keys:
-{{
-  "merchant": "merchant name in UPPERCASE or null",
-  "category": "one of: food_delivery, groceries, shopping, entertainment, travel, fitness, emi, income, utilities, healthcare, education, other",
-  "context_note": "5-8 word description of what this spend was"
-}}
-
-JSON only. No explanation."""
-
-        response = client.messages.create(
-            model="claude-3-5-haiku-20241022",  # cheapest/fastest for parsing
-            max_tokens=150,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        enriched = json.loads(response.content[0].text.strip())
-
-        if not partial.get("merchant"):
-            partial["merchant"] = enriched.get("merchant")
-        if not partial.get("category"):
-            partial["category"] = enriched.get("category")
-        partial["context_note"] = enriched.get("context_note", "")
-        partial["parsed_by"] = "regex+llm"
-
-    except Exception as e:
-        print(f"  ⚠ LLM enrich failed: {e}")
-        partial["context_note"] = ""
-        partial["parsed_by"] = "regex"
-
-    return partial
+def _booking_date(text, supplied):
+    dates = {_date(token) for token in DATE.findall(text)}
+    if supplied is not None:
+        dates.add(_date(supplied.strip()))
+    if not dates:
+        raise SMSIssue("missing_date")
+    if len(dates) != 1:
+        raise SMSIssue("conflicting_dates")
+    return dates.pop()
 
 
 def parse_sms(text: str, date: str = None) -> dict:
-    """
-    Parse one SMS message.
-    Pipeline: regex → local storage category lookup → Claude (last resort)
-    """
-    result = _regex_parse(text)
-    result["raw"] = text
-    result["date"] = date or datetime.now().strftime("%Y-%m-%d")
-    result["timestamp"] = datetime.now().isoformat()
-    result["parsed_by"] = "regex"
+    text = " ".join(text.split())
+    if re.search(r"\b(?:otp|failed|failure|declined|unsuccessful|cancelled|canceled|not (?:been )?(?:debited|credited))\b", text, re.I):
+        raise SMSIssue("not_completed", "rejected")
+    if re.search(r"\b(?:reversed|reversal|reversing|chargeback)\b", text, re.I):
+        raise SMSIssue("reversal")
+    if re.search(r"\b(?:pending|scheduled|processing|will be|to be|requested|due|initiated|autopay reminder|not paid|not received|not processed|could not|may be|would be|will not be|on hold)\b", text, re.I):
+        raise SMSIssue("unconfirmed")
+    if len(BEFORE.findall(text)) + len(AFTER.findall(text)) > 1:
+        raise SMSIssue("multiple_transactions")
+    match = BEFORE.search(text)
+    if match:
+        value, verb = match.groups()
+    else:
+        match = AFTER.search(text)
+        if not match:
+            raise SMSIssue("unrecognized_transaction", "rejected")
+        verb, value = match.groups()
+    try:
+        amount = paise(value.replace(",", ""))
+    except ValueError:
+        raise SMSIssue("invalid_amount", "rejected") from None
 
-    # Try local storage for category if regex missed it
-    if not result["category"] and result["merchant"]:
-        local_category = _local_categorize(result["merchant"])
-        if local_category:
-            result["category"] = local_category
-            result["parsed_by"] = "regex+local"
-
-    # Last resort: Claude
-    if EXTERNAL_AI and (not result["category"] or not result["merchant"]):
-        result = _llm_enrich(text, result)
-
-    # Final fallback
-    if not result["category"]:
-        result["category"] = "other"
-    if not result.get("context_note"):
-        result["context_note"] = ""
-
-    return result
-
-
-def parse_sms_batch(sms_list: list[dict]) -> list[dict]:
-    """Parse a list of {id, text, date} dicts."""
-    parsed = []
-    for sms in sms_list:
-        result = parse_sms(sms["text"], sms.get("date"))
-        result["sms_id"] = sms.get("id")
-        parsed.append(result)
-        tag = f"[{result['parsed_by']}]"
-        print(
-            f"  {tag} ₹{result.get('amount')} @ {result.get('merchant')} → {result.get('category')}"
-        )
-    return parsed
-
-
-if __name__ == "__main__":
-    tests = [
-        {
-            "id": "t1",
-            "text": "INR 450.00 debited from A/C XX1234 at ZOMATO on 2026-01-03. Avl Bal: INR 12,340.00",
-            "date": "2026-01-03",
-        },
-        {
-            "id": "t2",
-            "text": "INR 15,000.00 credited to A/C XX1234. Salary Jan 2026. Avl Bal: INR 22,490.00",
-            "date": "2026-01-15",
-        },
-        {
-            "id": "t3",
-            "text": "Rs. 299 debited for Netflix subscription renewal",
-            "date": "2026-01-20",
-        },
-    ]
-    print("=== SMS Parser Test ===\n")
-    results = parse_sms_batch(tests)
-    print("\n=== Output ===")
-    print(json.dumps(results, indent=2, default=str))
+    booked = _booking_date(text, date)
+    merchant_match = MERCHANT.search(text[match.end():])
+    if not merchant_match:
+        raise SMSIssue("missing_merchant")
+    merchant = merchant_match[1].strip().upper()
+    category = next((cat for key, cat in CATEGORY_MAP.items() if key in merchant), "other")
+    return {
+        "raw": text, "amount": amount / 100, "amount_paise": amount,
+        "type": "credit" if verb.lower() in {"credited", "received"} else "debit",
+        "merchant": merchant, "category": category, "date": booked, "parsed_by": "local",
+    }

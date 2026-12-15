@@ -104,6 +104,16 @@ document.querySelectorAll(".nav-link").forEach((link) => {
 });
 
 document.addEventListener("DOMContentLoaded", () => {
+    const dialog = document.getElementById("demo-dialog");
+    document.getElementById("preview-demo").addEventListener("click", () => {
+        dialog.showModal();
+        requestDemo(true);
+    });
+    document.getElementById("cancel-demo").addEventListener("click", () => dialog.close());
+    document.getElementById("load-demo").addEventListener("click", () => requestDemo(false));
+    dialog.addEventListener("cancel", (event) => {
+        if (document.getElementById("cancel-demo").disabled) event.preventDefault();
+    });
     document.getElementById("refresh-patterns").addEventListener("click", fetchPatterns);
     document.getElementById("chat-input").addEventListener("keydown", handleKeyPress);
     document.getElementById("send-message").addEventListener("click", sendMessage);
@@ -147,6 +157,36 @@ const aiLabels = {
     failed: "Last AI request failed",
 };
 
+async function requestDemo(preview) {
+    const summary = document.getElementById("demo-summary");
+    const confirm = document.getElementById("load-demo");
+    const cancel = document.getElementById("cancel-demo");
+    confirm.disabled = true;
+    cancel.disabled = !preview;
+    summary.textContent = preview ? "Checking sample transactions…" : "Saving locally…";
+    try {
+        const response = await fetch(`${API_URL}/sms/demo?preview=${preview}`, { method: "POST" });
+        if (response.status === 409) {
+            summary.textContent = "Your ledger already contains records. Refresh to see them.";
+            return;
+        }
+        if (!response.ok) throw new Error();
+        const result = await response.json();
+        if (!preview) {
+            window.location.reload();
+            return;
+        }
+        const spent = result.transactions.reduce((sum, tx) =>
+            sum + (tx.type === "debit" ? tx.amount_paise : 0), 0);
+        summary.textContent = `${result.eligible} transactions with ${formatCurrency(spent / 100)} in spending. Loading saves them to this computer. Cancel to keep your ledger empty.`;
+        confirm.disabled = !result.eligible;
+    } catch {
+        summary.textContent = "Could not confirm the sample status. Refresh before trying again.";
+    } finally {
+        cancel.disabled = false;
+    }
+}
+
 let healthRequest = 0;
 
 async function checkHealth() {
@@ -171,6 +211,7 @@ async function checkHealth() {
         unreadable: "Cannot read local data",
     };
     const healthy = ["readable", "empty"].includes(status?.storage);
+    document.getElementById("demo-start").hidden = status?.storage !== "empty";
     document.querySelector(".status-dot").classList.toggle("connected", healthy);
     document.getElementById("api-status-text").textContent =
         healthy ? "API connected" : status ? "Storage issue" : "API unreachable";

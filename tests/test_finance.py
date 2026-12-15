@@ -80,7 +80,6 @@ def test_unrelated_sms(client):
     assert summary(client, "2026-03")["transaction_count"] == 0
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Day 7: embedded date is ignored")
 def test_embedded_date(client):
     client.post("/sms/single", json={
         "text": "INR 500 debited at ZOMATO on 2024-01-01"
@@ -120,3 +119,61 @@ def test_concurrent_retries(client):
     assert actions.count("created") == 1
     assert actions.count("duplicate") == 9
     assert summary(client, "2026-02")["total_spent"] == 19.99
+
+
+@pytest.mark.parametrize("text,reason", [
+    ("INR 100 debited at UBER. Transaction failed", "not_completed"),
+    ("INR 100 debited at UBER was reversed", "reversal"),
+    ("INR 100 credited to USER. Reversal of failed txn", "not_completed"),
+    ("INR 50 debited at UBER pending confirmation", "unconfirmed"),
+    ("INR 50 debited at UBER on 31/02/2026", "invalid_date"),
+    ("INR 50 debited at UBER on 2026-02-12", "conflicting_dates"),
+    ("INR 50 debited from A/C XX1234", "missing_merchant"),
+    ("INR 50 debited at UBER and INR 20 credited to YOU", "multiple_transactions"),
+    ("INR 0 credited to USER", "invalid_amount"),
+    ("INR 13.567 debited at UBER", "unrecognized_transaction"),
+    ("Debited INR 123,45 at STORE", "unrecognized_transaction"),
+    ("Your available balance is INR 200", "unrecognized_transaction"),
+])
+def test_no_unconfirmed_entries(client, text, reason):
+    response = client.post("/sms/single", json={"text": text, "date": "2026-02-10"})
+    assert response.status_code == 422
+    assert response.json()["detail"]["reason"] == reason
+    assert memory_graph._get_transactions() == []
+
+
+def test_mixed_import_receipt(client):
+    messages = [
+        "₹1,23,456.78 debited at UBER on 23/01/2026. Avl Bal: INR 500",
+        "Received Rs. 0.25 from STORE on 24-Jan-26",
+        "INR 50 debited at UBER",
+        "INR 50 debited at UBER on 2026-01-02. Reversed.",
+        "Hello",
+    ]
+    payload = {"messages": [{"id": str(i), "text": t} for i, t in enumerate(messages)]}
+    result = client.post("/sms/ingest", json=payload).raise_for_status().json()
+    assert result["actions"] == ["created", "created", "review", "review", "rejected"]
+    assert result["results"][2]["reason"] == "missing_date"
+    assert (result["stored"], result["review"], result["rejected"]) == (2, 2, 1)
+    assert "Avl Bal" not in json.dumps(result)
+    assert summary(client, "2026-01")["net"] == -123456.53
+    assert client.get("/memory-graph").is_success
+    assert client.get("/overspending").is_success
+    assert client.post("/goal/reasoning", json={}).is_success
+
+
+def test_exact_paise_reconcile(client):
+    payload = {"messages": [
+        {"id": str(i), "text": "INR 0.10 debited at UBER on 2026-01-12"} for i in range(100)
+    ]}
+    assert client.post("/sms/ingest", json=payload).json()["stored"] == 100
+    assert summary(client, "2026-01")["by_category"] == {"travel": 10}
+
+
+def test_demo_preview_and_confirmation(client):
+    preview = client.post("/sms/demo").raise_for_status().json()
+    assert (preview["eligible"], preview["stored"]) == (48, 0)
+    assert memory_graph.health_check() == "empty"
+    assert client.post("/sms/demo?preview=false").json()["stored"] == 48
+    assert client.post("/sms/demo?preview=false").status_code == 409
+    assert summary(client, "2026-02")["total_spent"] == 36594

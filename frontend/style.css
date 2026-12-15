@@ -1706,6 +1706,22 @@ body[data-theme="light"] .badge-cat {
     gap: 10px;
 }
 
+#demo-start { margin-top: 18px; }
+#demo-dialog {
+    margin: auto;
+    width: min(460px, 92vw);
+    padding: 28px;
+    background: var(--bg-soft);
+    border: 1px solid var(--surface-line);
+    color: var(--text);
+    border-radius: var(--radius-lg);
+}
+#demo-dialog::backdrop { background: rgb(0 0 0 / 65%); }
+#demo-dialog h2 { margin: 10px 0; }
+#demo-summary { line-height: 1.6; color: var(--text-soft); }
+.demo-actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 22px; }
+.demo-actions button:disabled { opacity: .5; cursor: wait; }
+
 .loader {
     padding: 20px 0;
     color: var(--text-muted);

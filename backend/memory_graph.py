@@ -1,11 +1,11 @@
+import os
+import re
 import sqlite3
+from collections import Counter, defaultdict
+from datetime import datetime
 from uuid import uuid4
 
 import ledger
-import os
-import re
-from collections import Counter, defaultdict
-from datetime import datetime
 
 LOCAL_DB_FILE = os.path.join(os.path.dirname(__file__), "local_graph.json")
 
@@ -31,9 +31,6 @@ def _load_db() -> list[dict]:
 def _extract_tag_value(tags: list[str], prefix: str, default: str | None = None) -> str | None:
     match = next((tag[len(prefix):] for tag in tags if tag.startswith(prefix)), None)
     return match if match is not None else default
-
-
-
 
 
 def _parse_goal_text(content: str) -> dict:
@@ -189,7 +186,7 @@ def store_memory(content, tags, category):
 def _transaction_record(tx):
     merchant = tx.get("merchant") or "Unknown"
     day = tx["date"]
-    amount = ledger.paise(tx["amount"])
+    amount = tx["amount_paise"]
     category = tx["category"]
     direction = tx["type"]
     fields = dict(amount_paise=amount, category=category, type=direction,
@@ -227,11 +224,17 @@ def store_life_event(event_text: str, event_date: str = None) -> dict:
     return store_memory(content, tags, category="life_event")
 
 
-def ingest_transactions(transactions, *, preview=False):
+class NonEmptyLedger(Exception):
+    pass
+
+
+def ingest_transactions(transactions, *, preview=False, require_empty=False):
     results = []
     if not transactions:
         return []
     with ledger.connect(LOCAL_DB_FILE, write=True, preview=preview) as db:
+        if require_empty and db.execute("SELECT 1 FROM records LIMIT 1").fetchone():
+            raise NonEmptyLedger
         for tx in transactions:
             record, fields = _transaction_record(tx)
             results.append(ledger.import_record(db, record, fields, tx))
