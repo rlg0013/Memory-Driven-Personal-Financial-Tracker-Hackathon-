@@ -1,100 +1,64 @@
-# HisaabAI 🧠💰
-### Memory-Driven Personal Finance Consultant
+# CatMoney
 
-Built on **Alpha Nimble Mem-Brain** — a living memory graph that turns your SMS alerts into financial intelligence.
+CatMoney is a local finance dashboard for exploring synthetic bank SMS, spending
+patterns, transaction relationships and savings goals. FastAPI serves both the
+dashboard and the API. Data lives in `backend/local_graph.json` on this machine.
 
----
+## Start on Windows
 
-## Quick Start (Hackathon Setup)
+Use Python 3.14 and PowerShell from the repository root. First-time setup takes
+two commands. Skip the first if you already have a virtual environment.
 
-### 1. Clone & install
-```bash
-cd backend
-pip install -r requirements.txt
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
 ```
 
-### 2. Set environment variables
-```bash
-cp .env.example .env
-# Fill in your MEM_BRAIN_URL and ANTHROPIC_API_KEY
+Start CatMoney with one command.
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 backend/main.py
 ```
 
-### 3. Start the backend
-```bash
-cd backend
-uvicorn main:app --reload --port 8080
+Open the [dashboard](http://127.0.0.1:8080/dashboard/) or
+[API docs](http://127.0.0.1:8080/docs). Stop the server with Ctrl+C.
+On macOS or Linux, use `python3` to create the environment and
+`.venv/bin/python` for the remaining Python commands.
+
+No API key, Node installation or .env file is required. The browser downloads
+Chart.js, D3, icons and fonts from public CDNs, so full rendering needs internet
+access. Open the dashboard URL through the server instead of opening index.html
+directly.
+
+## Load the demo once
+
+In a second PowerShell window at the repository root, run the following against
+a new empty database. **Repeating the import duplicates transactions.** Use
+synthetic data only. This prototype has no user isolation.
+
+```powershell
+$base = 'http://127.0.0.1:8080'
+Invoke-RestMethod "$base/health"
+Invoke-RestMethod "$base/sms/ingest" -Method Post -ContentType 'application/json' -InFile .\data\mock_sms.json | Select-Object parsed, stored
+Invoke-RestMethod "$base/summary/2026-01"
 ```
 
-### 4. Load seed data
-```bash
-curl -X POST http://localhost:8080/sms/ingest \
-  -H "Content-Type: application/json" \
-  -d @data/mock_sms_payload.json
-```
+Refresh the dashboard. Expect 48 records across two months, with January spending
+of ₹31,363 and February spending of ₹36,594. Data persists after a restart.
+The local chat fallback can disagree with the dashboard. See the
+[release plan](RELEASE_PLAN.md) for known defects and test instructions.
 
-### 5. Open API docs
-```
-http://localhost:8080/docs
-```
+## Optional configuration
 
----
+Copy `.env.example` to `.env` at the repository root if you need overrides.
+Shell variables take precedence. Restart after changes.
 
-## Key API Endpoints
-
-| Method | Endpoint | What it does |
-|--------|----------|--------------|
-| POST | `/sms/ingest` | Bulk ingest SMS messages → Mem-Brain |
-| POST | `/sms/single` | Parse + store a single SMS |
-| POST | `/goal` | Store a financial goal |
-| GET | `/report/2026-01` | AI monthly report |
-| GET | `/patterns` | Detect spending patterns |
-| POST | `/plan` | Generate savings plan |
-| POST | `/chat` | Conversational finance assistant |
-
----
-
-## Project Structure
-
-```
-hisaabai/
-├── backend/
-│   ├── main.py           # FastAPI app
-│   ├── sms_parser.py     # Regex + LLM SMS extraction
-│   ├── memory_graph.py   # Mem-Brain API wrapper
-│   ├── agent.py          # Pattern detection + savings planner
-│   └── requirements.txt
-├── frontend/             # React dashboard (Phase 3)
-├── data/
-│   └── mock_sms.json     # 2 months of sample data
-├── docker-compose.yml
-└── .env.example
-```
-
----
-
-## How Mem-Brain Powers This
-
-Each SMS becomes a **memory node** with semantic embeddings.
-The Guardian automatically links nodes by:
-- **Causality** → stress → late-night orders
-- **Pattern** → month-end spending spikes  
-- **Dependency** → EMI dates → reduced discretionary spend
-
-When you ask "Why do my savings plans fail?", the agent traverses
-the graph via multi-hop reasoning — connecting your spending events,
-life context, and goal history into one coherent answer.
-
-That's the delta between HisaabAI and a spreadsheet.
-
----
-
-## Demo Script (2 min pitch)
-
-1. Show SMS ingestion → graph building live
-2. Ask: *"Where am I spending the most?"* → contextual, not just pie charts
-3. Say: *"I want to go to Goa in 6 weeks"* → personalized savings plan
-4. Show Month 1 vs Month 2 insight quality → **the graph got smarter**
-
----
-
-*"Every rupee you spend has a story. HisaabAI remembers all of them."*
+- Set `CATMONEY_PORT` to an available port and use it in the browser and
+  PowerShell URLs. The dashboard automatically uses its server's address.
+- Leave `CATMONEY_EXTERNAL_AI=false` for local processing. Enabling it allows
+  configured providers to receive financial context and potentially raw SMS.
+  The legacy provider models are unverified or retired. Leave keys out of Git.
+- For frontend development only, start FastAPI first, then run
+  `npm.cmd --prefix frontend install` and `npm.cmd --prefix frontend run dev`
+  with Node 24. Open the URL Vite prints. Its development proxy reads the
+  same port setting. Restart Vite after changing it.

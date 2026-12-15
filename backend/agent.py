@@ -13,7 +13,7 @@ import re
 import time
 
 import httpx
-from dotenv import load_dotenv
+from config import EXTERNAL_AI
 
 from memory_graph import (
     get_goals_context,
@@ -22,9 +22,7 @@ from memory_graph import (
     get_spending_context,
 )
 
-load_dotenv()
-
-OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "") if EXTERNAL_AI else ""
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 MODEL = "nvidia/nemotron-3-super-120b-a12b:free"
 

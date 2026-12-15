@@ -2,6 +2,7 @@ import json
 import re
 from datetime import datetime
 
+from config import EXTERNAL_AI
 from memory_graph import search, search_interpreted
 
 # ── Regex patterns ────────────────────────────────────────────────────────────
@@ -210,7 +211,7 @@ def parse_sms(text: str, date: str = None) -> dict:
             result["parsed_by"] = "regex+membrain"
 
     # Last resort: Claude
-    if not result["category"] or not result["merchant"]:
+    if EXTERNAL_AI and (not result["category"] or not result["merchant"]):
         result = _llm_enrich(text, result)
 
     # Final fallback
