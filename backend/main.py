@@ -30,7 +30,7 @@ from memory_graph import (
     store_life_event,
     store_transaction,
 )
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sms_parser import parse_sms, parse_sms_batch
 
 app = FastAPI(
@@ -66,7 +66,7 @@ _sessions: dict[str, list] = {}
 
 
 class SMSItem(BaseModel):
-    id: str
+    id: str = Field(pattern=r"\S", max_length=200)
     text: str
     date: Optional[str] = None
 
@@ -76,6 +76,7 @@ class SMSBatch(BaseModel):
 
 
 class SingleSMS(BaseModel):
+    id: Optional[str] = Field(default=None, pattern=r"\S", max_length=200)
     text: str
     date: Optional[str] = None
 
@@ -153,14 +154,21 @@ def stats():
 
 
 @app.post("/sms/ingest")
-def ingest_batch(batch: SMSBatch):
+def ingest_batch(batch: SMSBatch, preview: bool = False):
     """Parse and store a batch of SMS messages locally."""
     sms_list = [{"id": s.id, "text": s.text, "date": s.date} for s in batch.messages]
     parsed = parse_sms_batch(sms_list)
-    stored = ingest_transactions(parsed)
+    results = ingest_transactions(parsed, preview=preview)
+    actions = [r["action"] for r in results]
     return {
         "parsed": len(parsed),
-        "stored": len(stored),
+        "stored": 0 if preview else actions.count("created"),
+        "preview": preview,
+        "eligible": actions.count("created"),
+        "duplicates": actions.count("duplicate"),
+        "conflicts": actions.count("conflict"),
+        "legacy_matches": actions.count("legacy_match"),
+        "actions": ["eligible" if preview and a == "created" else a for a in actions],
         "transactions": parsed,
     }
 
@@ -171,7 +179,10 @@ def ingest_single(sms: SingleSMS):
     parsed = parse_sms(sms.text, sms.date)
     if not parsed.get("amount"):
         raise HTTPException(422, "Unrecognized transaction")
+    parsed["sms_id"] = sms.id
     result = store_transaction(parsed)
+    if result["action"] in {"conflict", "legacy_match"}:
+        raise HTTPException(409, result["action"])
     return {"parsed": parsed, "memory": result}
 
 

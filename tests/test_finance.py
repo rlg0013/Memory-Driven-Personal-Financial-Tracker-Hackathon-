@@ -58,10 +58,11 @@ def test_monthly_cash_flow(client, seeded, month, spent, credits, net):
     assert result["net"] == net
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Day 6: repeated SMS IDs are stored twice")
 def test_reimport(client, seeded):
     before = [summary(client, m) for m in ("2026-01", "2026-02")]
-    client.post("/sms/ingest", json=seeded).raise_for_status()
+    for _ in range(9):
+        result = client.post("/sms/ingest", json=seeded).raise_for_status().json()
+        assert (result["stored"], result["duplicates"]) == (0, 48)
     assert [summary(client, m) for m in ("2026-01", "2026-02")] == before
 
 
@@ -92,3 +93,30 @@ def test_january_chat(client, seeded):
     response = client.post("/chat", json={"question": "How much did I spend in January 2026?"})
     response.raise_for_status()
     assert re.search(r"\b31,?363\b", response.json()["answer"])
+
+def test_preview_and_conflicting_ids(client):
+    msg = {"id": "same", "text": "INR 50 debited at UBER", "date": "2026-02-10"}
+    payload = {"messages": [msg, msg, dict(msg, text="INR 60 debited at UBER"), dict(msg, id="other")]}
+    preview = client.post("/sms/ingest?preview=true", json=payload).json()
+    assert preview["actions"] == ["eligible", "duplicate", "conflict", "eligible"]
+    assert preview["stored"] == 0
+    assert not Path(memory_graph.LOCAL_DB_FILE).with_suffix(".sqlite3").exists()
+    result = client.post("/sms/ingest", json=payload).json()
+    assert (result["stored"], result["duplicates"], result["conflicts"]) == (2, 1, 1)
+    assert summary(client, "2026-02")["total_spent"] == 100
+    assert client.post("/sms/single", json=msg).json()["memory"]["action"] == "duplicate"
+    assert client.post("/sms/single", json=payload["messages"][2]).status_code == 409
+
+
+def test_concurrent_retries(client):
+    from concurrent.futures import ThreadPoolExecutor
+
+    def submit(_):
+        msg = {"text": "INR 19.99 debited at UBER", "date": "2026-02-10"}
+        return client.post("/sms/single", json=msg).raise_for_status().json()["memory"]["action"]
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        actions = list(pool.map(submit, range(10)))
+    assert actions.count("created") == 1
+    assert actions.count("duplicate") == 9
+    assert summary(client, "2026-02")["total_spent"] == 19.99

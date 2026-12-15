@@ -227,13 +227,14 @@ def store_life_event(event_text: str, event_date: str = None) -> dict:
     return store_memory(content, tags, category="life_event")
 
 
-def ingest_transactions(transactions):
+def ingest_transactions(transactions, *, preview=False):
     results = []
-    with ledger.connect(LOCAL_DB_FILE, write=True) as db:
+    if not transactions:
+        return []
+    with ledger.connect(LOCAL_DB_FILE, write=True, preview=preview) as db:
         for tx in transactions:
             record, fields = _transaction_record(tx)
-            ledger.insert(db, record, fields)
-            results.append({"memory_id": record["memory_id"], "action": "created", "memory": record})
+            results.append(ledger.import_record(db, record, fields, tx))
     return results
 
 
