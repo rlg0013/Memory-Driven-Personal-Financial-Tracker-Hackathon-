@@ -103,8 +103,13 @@ document.querySelectorAll(".nav-link").forEach((link) => {
 });
 
 document.addEventListener("DOMContentLoaded", () => {
+    document.getElementById("refresh-patterns").addEventListener("click", fetchPatterns);
+    document.getElementById("chat-input").addEventListener("keydown", handleKeyPress);
+    document.getElementById("send-message").addEventListener("click", sendMessage);
     applyTheme(localStorage.getItem("catmoney-theme") || "dark", false, false);
     checkHealth();
+    window.setInterval(checkHealth, 30000);
+    window.addEventListener("focus", checkHealth);
     loadDashboard("2026-01");
     fetchPatterns();
     loadTransactions();
@@ -132,20 +137,47 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 });
 
-async function checkHealth() {
-    const dot = document.querySelector(".status-dot");
-    const text = document.getElementById("api-status-text");
+const aiLabels = {
+    disabled: "Local mode · External AI off",
+    missing_key: "Local mode · OpenRouter key missing",
+    untested: "OpenRouter configured · Untested",
+    success: "Last AI request succeeded",
+    rate_limit: "Last AI request rate limited",
+    failed: "Last AI request failed",
+};
 
+let healthRequest = 0;
+
+async function checkHealth() {
+    const request = ++healthRequest;
+    let status;
     try {
-        const response = await fetch(`${API_URL}/health`);
-        if (!response.ok || !(await response.json()).mem_brain_alive) {
-            throw new Error("Health check failed");
+        const response = await fetch(`${API_URL}/health`, {
+            cache: "no-store",
+            signal: AbortSignal.timeout(5000),
+        });
+        const data = await response.json();
+        if (data.app === "CatMoney" && (response.ok || response.status === 503)) {
+            status = data;
         }
-        dot.classList.add("connected");
-        text.innerText = "API connected";
     } catch {
-        text.innerText = "Backend offline";
+        // Clear stale indicators if the server stops responding.
     }
+    if (request !== healthRequest) return;
+    const storageLabels = {
+        readable: "Local data readable",
+        empty: "No local records yet",
+        unreadable: "Cannot read local data",
+    };
+    const healthy = ["readable", "empty"].includes(status?.storage);
+    document.querySelector(".status-dot").classList.toggle("connected", healthy);
+    document.getElementById("api-status-text").textContent =
+        healthy ? "API connected" : status ? "Storage issue" : "API unreachable";
+    document.getElementById("storage-status").textContent =
+        storageLabels[status?.storage] || "Local data status unknown";
+    document.querySelectorAll(".ai-status").forEach((node) => {
+        node.textContent = aiLabels[status?.ai] || "AI status unknown";
+    });
 }
 
 async function loadDashboard(month) {
@@ -268,6 +300,8 @@ async function fetchPatterns() {
         container.innerHTML = `<p>${html}</p>`;
     } catch (error) {
         container.innerHTML = `<div class="loader" style="color:var(--danger)">Failed to load insights: ${error.message}</div>`;
+    } finally {
+        checkHealth();
     }
 }
 
@@ -1620,6 +1654,8 @@ async function loadGoalTrackerAdvice(adviceKey) {
         renderGoalTrackerAdvice();
     } catch {
         document.getElementById("goal-tracker-advice").innerHTML = '<div class="loader">Could not load recovery advice right now.</div>';
+    } finally {
+        checkHealth();
     }
 }
 
@@ -1782,6 +1818,8 @@ async function sendMessage() {
     } catch (error) {
         removeMessage(loadingId);
         addMessage(`Request failed: ${error.message}`, "bot");
+    } finally {
+        checkHealth();
     }
 }
 

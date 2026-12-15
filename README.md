@@ -14,7 +14,9 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
 ```
 
-Start CatMoney with one command.
+Double-click `Start-CatMoney.cmd` and open the dashboard address it prints.
+Keep that window open. If the browser reports a refused connection after a
+restart, run the launcher again before refreshing. Alternatively run
 
 ```powershell
 .\.venv\Scripts\python.exe -X utf8 backend/main.py
@@ -29,6 +31,16 @@ No API key, Node installation or .env file is required. The browser downloads
 Chart.js, D3, icons and fonts from public CDNs, so full rendering needs internet
 access. Open the dashboard URL through the server instead of opening index.html
 directly.
+
+## Check system status
+
+The dashboard refreshes status every 30 seconds, on focus and after assistant
+requests. The CatMoney API now reports `storage` and `ai` at `GET /health`
+instead of the old Mem-Brain connection flag. Empty storage is normal on a
+first run. Unreadable storage returns HTTP 503. Back up the file before repair.
+The check reads local JSON without testing writes or contacting OpenRouter.
+AI status describes configuration or the last request in this server process.
+It cannot guarantee the next request will succeed.
 
 ## Load the demo once
 
@@ -59,6 +71,14 @@ Shell variables take precedence. Restart after changes.
   configured providers to receive financial context and potentially raw SMS.
   The legacy provider models are unverified or retired. Leave keys out of Git.
 - For frontend development only, start FastAPI first, then run
-  `npm.cmd --prefix frontend install` and `npm.cmd --prefix frontend run dev`
+  `npm.cmd --prefix frontend ci` and `npm.cmd --prefix frontend run dev`
   with Node 24. Open the URL Vite prints. Its development proxy reads the
   same port setting. Restart Vite after changing it.
+
+## Continuous integration
+
+GitHub Actions checks pushes and pull requests with Python 3.14 and Node 24.
+Run `python -m pytest -q -rx` after installing `requirements-dev.txt` in your
+active virtual environment. From the repository root run
+`npm.cmd --prefix frontend ci` followed by `npm.cmd --prefix frontend run build`.
+The build verifies that the generated dashboard references a real JavaScript bundle.

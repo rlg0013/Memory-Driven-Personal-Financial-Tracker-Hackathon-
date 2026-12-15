@@ -22,13 +22,16 @@ ESSENTIAL_CATEGORIES = {
 
 
 def _load_db() -> list[dict]:
-    if os.path.exists(LOCAL_DB_FILE):
-        try:
-            with open(LOCAL_DB_FILE, "r", encoding="utf-8") as file:
-                return json.load(file)
-        except Exception:
-            return []
-    return []
+    try:
+        with open(LOCAL_DB_FILE, encoding="utf-8") as file:
+            records = json.load(file)
+    except FileNotFoundError:
+        if not os.path.isdir(os.path.dirname(LOCAL_DB_FILE)):
+            raise
+        return []
+    if not isinstance(records, list) or not all(isinstance(row, dict) for row in records):
+        raise ValueError("Invalid CatMoney record format")
+    return records
 
 
 def _save_db(db: list[dict]):
@@ -730,9 +733,9 @@ def get_stats() -> dict:
     }
 
 
-def health_check() -> bool:
-    return True
-
-
-if __name__ == "__main__":
-    print(f"Mem-Brain Local Override active. DB Size: {len(_load_db())}")
+def health_check() -> str:
+    """Check local readability without creating a database or calling providers."""
+    try:
+        return "readable" if _load_db() else "empty"
+    except (OSError, ValueError):
+        return "unreadable"
