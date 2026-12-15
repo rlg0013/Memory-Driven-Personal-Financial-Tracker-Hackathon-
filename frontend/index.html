@@ -182,7 +182,7 @@
                                 <h2>Behavioral spending analysis</h2>
                                 <p class="subtitle">Pattern summaries, category ranking, month comparison, and timeline data using the existing backend.</p>
                             </div>
-                            <button class="secondary-link refresh-button" onclick="fetchPatterns()">
+                            <button class="secondary-link refresh-button" id="refresh-patterns">
                                 <i class="fa-solid fa-rotate-right"></i>
                                 <span>Refresh analysis</span>
                             </button>
@@ -552,8 +552,8 @@
                                 </div>
                             </div>
                             <div class="chat-input-area">
-                                <input type="text" id="chat-input" placeholder="Ask about your finances..." onkeypress="handleKeyPress(event)">
-                                <button class="btn-primary" onclick="sendMessage()" aria-label="Send message">
+                                <input type="text" id="chat-input" placeholder="Ask about your finances...">
+                                <button class="btn-primary" id="send-message" aria-label="Send message">
                                     <i class="fa-solid fa-paper-plane"></i>
                                 </button>
                             </div>
@@ -564,6 +564,6 @@
         </div>
     </div>
 
-    <script src="app.js"></script>
+    <script type="module" src="app.js"></script>
 </body>
 </html>

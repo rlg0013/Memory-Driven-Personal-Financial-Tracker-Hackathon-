@@ -39,22 +39,23 @@ app = FastAPI(
 )
 
 FRONTEND = ROOT / "frontend"
+REVALIDATE = {"Cache-Control": "no-cache"}
 app.mount("/dashboard/assets", StaticFiles(directory=FRONTEND / "assets"), name="assets")
 
 
 @app.get("/dashboard/", include_in_schema=False)
 def dashboard():
-    return FileResponse(FRONTEND / "index.html")
+    return FileResponse(FRONTEND / "index.html", headers=REVALIDATE)
 
 
 @app.get("/dashboard/app.js", include_in_schema=False)
 def dashboard_script():
-    return FileResponse(FRONTEND / "app.js", media_type="text/javascript")
+    return FileResponse(FRONTEND / "app.js", media_type="text/javascript", headers=REVALIDATE)
 
 
 @app.get("/dashboard/style.css", include_in_schema=False)
 def dashboard_style():
-    return FileResponse(FRONTEND / "style.css", media_type="text/css")
+    return FileResponse(FRONTEND / "style.css", media_type="text/css", headers=REVALIDATE)
 
 # Simple in-memory session store (swap with Redis for production)
 _sessions: dict[str, list] = {}

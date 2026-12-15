@@ -6,6 +6,7 @@ export default defineConfig(({ mode }) => {
     const env = loadEnv(mode, root, "CATMONEY_PORT");
     const target = `http://127.0.0.1:${env.CATMONEY_PORT || "8080"}`;
     return {
+        base: "./",
         server: {
             proxy: {
                 "^/(health|summary|patterns|search|memory-graph|overspending|goal|chat)(/|$|[?])": target,

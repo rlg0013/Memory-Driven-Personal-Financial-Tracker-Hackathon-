@@ -16,6 +16,9 @@ def test_dashboard_and_api_share_server():
     with TestClient(main.app, base_url="http://testserver:18082") as client:
         page = client.get("/dashboard/")
         assert page.status_code == 200
+        assert page.headers["cache-control"] == "no-cache"
+        for path in ("app.js", "style.css"):
+            assert client.get(f"/dashboard/{path}").headers["cache-control"] == "no-cache"
         assert 'src="app.js"' in page.text
         for path in ("app.js", "style.css", "assets/logo1.jpeg", "assets/money_bg.jpeg"):
             client.get(f"/dashboard/{path}").raise_for_status()

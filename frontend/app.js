@@ -103,6 +103,9 @@ document.querySelectorAll(".nav-link").forEach((link) => {
 });
 
 document.addEventListener("DOMContentLoaded", () => {
+    document.getElementById("refresh-patterns").addEventListener("click", fetchPatterns);
+    document.getElementById("chat-input").addEventListener("keydown", handleKeyPress);
+    document.getElementById("send-message").addEventListener("click", sendMessage);
     applyTheme(localStorage.getItem("catmoney-theme") || "dark", false, false);
     checkHealth();
     loadDashboard("2026-01");
