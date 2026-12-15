@@ -1,4 +1,4 @@
-const API_URL = "http://127.0.0.1:8081";
+const API_URL = window.location.origin;
 const CATEGORY_COLORS = {
     food_delivery: "#d96c47",
     groceries: "#b18a32",
@@ -137,10 +137,12 @@ async function checkHealth() {
     const text = document.getElementById("api-status-text");
 
     try {
-        const response = await fetch(`${API_URL}/`);
-        const data = await response.json();
+        const response = await fetch(`${API_URL}/health`);
+        if (!response.ok || !(await response.json()).mem_brain_alive) {
+            throw new Error("Health check failed");
+        }
         dot.classList.add("connected");
-        text.innerText = data.mem_brain === "connected" ? "Mem-Brain online" : "API connected";
+        text.innerText = "API connected";
     } catch {
         text.innerText = "Backend offline";
     }

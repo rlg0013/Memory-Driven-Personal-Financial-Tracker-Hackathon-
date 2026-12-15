@@ -47,6 +47,7 @@ python -m venv .venv
 ```
 
 Tests use temporary storage and synthetic messages. No running server or API key is required.
-Expect three passing cases and five strict expected failures. Run with
+Day 1 established three passing cases and five strict expected failures.
+Day 2 adds five dashboard and port checks. Run with
 `--runxfail` to expose the five defects as failures. Remove each marker when
 its fix lands. An unexpected pass fails the normal suite to prompt review.

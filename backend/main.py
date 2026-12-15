@@ -1,6 +1,6 @@
 """
 main.py — HisaabAI FastAPI Backend
-Run: uvicorn main:app --reload --port 8080
+Run from the project root: python -X utf8 backend/main.py
 Docs: http://localhost:8080/docs
 """
 
@@ -13,7 +13,9 @@ from agent import (
     generate_monthly_report,
 )
 from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from config import ROOT, server_port
 from memory_graph import (
     get_goal_reasoning,
     get_memory_graph_data,
@@ -36,12 +38,23 @@ app = FastAPI(
     version="1.0.0",
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+FRONTEND = ROOT / "frontend"
+app.mount("/dashboard/assets", StaticFiles(directory=FRONTEND / "assets"), name="assets")
+
+
+@app.get("/dashboard/", include_in_schema=False)
+def dashboard():
+    return FileResponse(FRONTEND / "index.html")
+
+
+@app.get("/dashboard/app.js", include_in_schema=False)
+def dashboard_script():
+    return FileResponse(FRONTEND / "app.js", media_type="text/javascript")
+
+
+@app.get("/dashboard/style.css", include_in_schema=False)
+def dashboard_style():
+    return FileResponse(FRONTEND / "style.css", media_type="text/css")
 
 # Simple in-memory session store (swap with Redis for production)
 _sessions: dict[str, list] = {}
@@ -333,4 +346,6 @@ def raw_search(req: SearchRequest):
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("main:app", host="0.0.0.0", port=8080, reload=True)
+    port = server_port()
+    print(f"CatMoney dashboard: http://127.0.0.1:{port}/dashboard/", flush=True)
+    uvicorn.run(app, host="127.0.0.1", port=port)
