@@ -1,5 +1,5 @@
 """
-agent.py - HisaabAI Financial Intelligence Agent
+agent.py - CatMoney Financial Intelligence Agent
 
 Architecture:
   - Uses OpenRouter when available for AI-powered financial insights.
@@ -27,7 +27,7 @@ OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 MODEL = "nvidia/nemotron-3-super-120b-a12b:free"
 
 SYSTEM_PERSONA = (
-    "You are HisaabAI, a smart and friendly personal finance assistant for Indian users. "
+    "You are CatMoney, a smart and friendly personal finance assistant for Indian users. "
     "You analyze real transaction data from the user's memory graph and give concise, "
     "actionable financial advice. Use Rs for currency. Be warm but direct. "
     "Use bullet points and bold text for clarity. Keep responses under 150 words."
@@ -101,7 +101,7 @@ def _local_finance_answer(question: str, spending_context: str, patterns: str) -
     top_merchants = _top_merchants(transactions)
     q = question.lower()
 
-    lines = [f"{RATE_LIMIT_MESSAGE}\n"]
+    lines = []
 
     if "most" in q and ("spend" in q or "spent" in q):
         if top_categories:
@@ -139,14 +139,42 @@ def _local_finance_answer(question: str, spending_context: str, patterns: str) -
 
     if not transactions:
         return (
-            f"{RATE_LIMIT_MESSAGE}\n\n"
             "I could not build a local answer because there are no stored transaction memories yet."
         )
 
     return "\n".join(lines)
 
 
+_last_ai_result = "untested"
+
+
+def ai_status() -> str:
+    if not EXTERNAL_AI:
+        return "disabled"
+    if not OPENROUTER_API_KEY.strip():
+        return "missing_key"
+    return _last_ai_result
+
+
+def _local_notice(error_code):
+    return {
+        "disabled": "Local mode. External AI is off.",
+        "missing_key": "Local mode. OpenRouter needs an API key.",
+        "rate_limit": RATE_LIMIT_MESSAGE,
+    }.get(error_code, "The AI request failed. Using local records.")
+
+
 def _call_ai(messages: list[dict], max_tokens: int = 2048) -> tuple[str | None, str | None]:
+    global _last_ai_result
+    status = ai_status()
+    if status in {"disabled", "missing_key"}:
+        return None, status
+    answer, error = _request_ai(messages, max_tokens)
+    _last_ai_result = "success" if answer else ("rate_limit" if error == "rate_limit" else "failed")
+    return answer, error
+
+
+def _request_ai(messages: list[dict], max_tokens: int = 2048) -> tuple[str | None, str | None]:
     """Call the AI model via OpenRouter API.
 
     Returns `(content, error_code)`. When the upstream is rate-limited, content is `None`
@@ -158,8 +186,7 @@ def _call_ai(messages: list[dict], max_tokens: int = 2048) -> tuple[str | None, 
     headers = {
         "Authorization": f"Bearer {OPENROUTER_API_KEY}",
         "Content-Type": "application/json",
-        "HTTP-Referer": "https://hisaabai.app",
-        "X-Title": "HisaabAI",
+        "X-Title": "CatMoney",
     }
     payload = {
         "model": MODEL,
@@ -176,14 +203,9 @@ def _call_ai(messages: list[dict], max_tokens: int = 2048) -> tuple[str | None, 
             message = data["choices"][0]["message"]
 
             content = message.get("content")
-            if content:
+            if isinstance(content, str) and content.strip():
                 return content, None
-
-            reasoning = message.get("reasoning")
-            if reasoning:
-                return f"(AI partial reasoning)\n{reasoning}", None
-
-            return "I processed your request but did not generate a response. Please try again.", None
+            return None, "empty_response"
         except httpx.HTTPStatusError as error:
             status_code = error.response.status_code
             if status_code == 429:
@@ -225,7 +247,7 @@ def generate_monthly_report(month: str) -> dict:
     report, error_code = _call_ai(messages)
     if not report:
         report = (
-            f"{RATE_LIMIT_MESSAGE if error_code == 'rate_limit' else 'The AI model is unavailable, so this is a local summary.'}\n\n"
+            f"{_local_notice(error_code)}\n\n"
             f"**Overview:** spent {_format_inr(summary.get('total_spent', 0))}, "
             f"earned {_format_inr(summary.get('total_income', 0))}, "
             f"net {_format_inr(summary.get('net', 0))}.\n"
@@ -259,7 +281,7 @@ def detect_and_explain_patterns() -> dict:
     insights, error_code = _call_ai(messages)
     if not insights:
         local_summary = _local_finance_answer("Summarize my spending patterns", hub_context, hub_context)
-        prefix = RATE_LIMIT_MESSAGE if error_code == "rate_limit" else "The AI model is unavailable, so this is a local summary."
+        prefix = _local_notice(error_code)
         insights = f"{prefix}\n\n{local_summary}"
 
     return {
@@ -289,11 +311,11 @@ def create_savings_plan(goal_text: str, weeks: int = 6) -> str:
         return plan
 
     local_plan = _local_finance_answer(f"How can I save for {goal_text}?", spending_context, "")
-    prefix = RATE_LIMIT_MESSAGE if error_code == "rate_limit" else "The AI model is unavailable, so this is a local plan."
+    prefix = _local_notice(error_code)
     return f"{prefix}\n\n{local_plan}"
 
 
-def ask_hisaabai(question: str, history: list = None) -> tuple[str, list]:
+def ask_catmoney(question: str, history: list = None) -> tuple[str, list]:
     spending_context = get_spending_context()
     patterns = get_recurring_patterns()
 
@@ -314,11 +336,7 @@ def ask_hisaabai(question: str, history: list = None) -> tuple[str, list]:
     answer, error_code = _call_ai(messages)
     if not answer:
         answer = _local_finance_answer(question, spending_context, patterns)
-        if error_code and error_code not in {"rate_limit", "missing_api_key"}:
-            answer = (
-                "The upstream AI call failed, so I answered from local transaction memory instead.\n\n"
-                f"{answer}"
-            )
+        answer = f"{_local_notice(error_code)}\n\n{answer}"
 
     clean_history.append({"role": "user", "content": question})
     clean_history.append({"role": "assistant", "content": answer})
@@ -327,4 +345,4 @@ def ask_hisaabai(question: str, history: list = None) -> tuple[str, list]:
 
 
 if __name__ == "__main__":
-    print("=== HisaabAI Agent (OpenRouter with local fallback) ===")
+    print("=== CatMoney Agent (OpenRouter with local fallback) ===")

@@ -52,7 +52,7 @@
                         <section class="hero-copy panel hero-panel">
                             <div class="eyebrow-wrap">
                                 <p class="eyebrow">Budget intelligence, made visceral</p>
-                                <div class="hero-status">
+                                <div class="hero-status" role="status">
                                     <span class="status-dot"></span>
                                     <span id="api-status-text">Connecting to backend...</span>
                                 </div>
@@ -65,7 +65,7 @@
                             </h1>
 
                             <p class="subtitle">
-                                Built around memory graphs, interpreted search, and goal reasoning. The entire product shell is redesigned for a sharper demo without changing the underlying features.
+                                Compare income and spending, explore linked transactions and track savings goals.
                             </p>
 
                             <div class="hero-actions">
@@ -81,11 +81,10 @@
                                 </label>
 
                                 <div class="secondary-card">
-                                    <p class="panel-label">Live stack</p>
-                                    <div class="stack-badges">
-                                        <span>Mem-Brain</span>
-                                        <span>Graph Search</span>
-                                        <span>AI Layer</span>
+                                    <p class="panel-label">System status</p>
+                                    <div class="stack-badges" role="status">
+                                        <span id="storage-status">Checking local data…</span>
+                                        <span class="ai-status">Checking AI…</span>
                                     </div>
                                 </div>
                             </div>
@@ -180,7 +179,7 @@
                             <div>
                                 <p class="eyebrow">Insights</p>
                                 <h2>Behavioral spending analysis</h2>
-                                <p class="subtitle">Pattern summaries, category ranking, month comparison, and timeline data using the existing backend.</p>
+                                <p class="subtitle">Compare spending by category and month.</p>
                             </div>
                             <button class="secondary-link refresh-button" id="refresh-patterns">
                                 <i class="fa-solid fa-rotate-right"></i>
@@ -246,7 +245,7 @@
                             <div>
                                 <p class="eyebrow">Feature 1</p>
                                 <h2>Memory Graph View</h2>
-                                <p class="subtitle">Transactions, merchants, categories, months, goals, and life events shown as linked memories in a cleaner staged view.</p>
+                                <p class="subtitle">Select a node to explore its links to merchants, categories and goals.</p>
                             </div>
                         </header>
 
@@ -254,7 +253,7 @@
                             <div class="section-heading">
                                 <div>
                                     <p class="panel-label">Graph summary</p>
-                                    <h3>How Mem-Brain is organizing financial memory</h3>
+                                    <h3>How your transactions connect</h3>
                                 </div>
                             </div>
                             <div id="graph-summary" class="insight-grid-mini">
@@ -503,7 +502,7 @@
                             <div>
                                 <p class="eyebrow">Ledger</p>
                                 <h2>Transaction history</h2>
-                                <p class="subtitle">All existing transaction features stay unchanged. This view is only reframed for a cleaner, more deliberate demo flow.</p>
+                                <p class="subtitle">Review recent transactions by merchant, category and date.</p>
                             </div>
                         </header>
 
@@ -540,7 +539,7 @@
                             <div>
                                 <p class="eyebrow">Assistant</p>
                                 <h2>Ask CatMoney anything</h2>
-                                <p class="subtitle">The chat flow, API calls, and response rendering remain intact. Only the shell has been redesigned for a stronger live demo.</p>
+                                <p class="subtitle"><span class="ai-status" role="status">Checking AI…</span> · Answers use recent transactions. Check exact monthly totals in Overview.</p>
                             </div>
                         </header>
 

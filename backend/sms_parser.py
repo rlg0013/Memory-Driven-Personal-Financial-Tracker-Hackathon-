@@ -112,10 +112,10 @@ def _regex_parse(text: str) -> dict:
     return result
 
 
-def _membrain_categorize(merchant: str) -> str | None:
+def _local_categorize(merchant: str) -> str | None:
     """
-    Ask Mem-Brain if it already knows this merchant's category.
-    Uses the interpreted search — if Mem-Brain has seen this merchant
+    Ask local storage if it already knows this merchant's category.
+    Uses the interpreted search — if local storage has seen this merchant
     before, it returns a summary that includes the category.
     """
     try:
@@ -148,7 +148,7 @@ def _membrain_categorize(merchant: str) -> str | None:
 def _llm_enrich(text: str, partial: dict) -> dict:
     """
     Last resort: use Claude to fill missing fields.
-    Only called when regex AND Mem-Brain both fail to find category/merchant.
+    Only called when regex AND local storage both fail to find category/merchant.
     """
     try:
         from anthropic import Anthropic
@@ -195,7 +195,7 @@ JSON only. No explanation."""
 def parse_sms(text: str, date: str = None) -> dict:
     """
     Parse one SMS message.
-    Pipeline: regex → Mem-Brain category lookup → Claude (last resort)
+    Pipeline: regex → local storage category lookup → Claude (last resort)
     """
     result = _regex_parse(text)
     result["raw"] = text
@@ -203,12 +203,12 @@ def parse_sms(text: str, date: str = None) -> dict:
     result["timestamp"] = datetime.now().isoformat()
     result["parsed_by"] = "regex"
 
-    # Try Mem-Brain for category if regex missed it
+    # Try local storage for category if regex missed it
     if not result["category"] and result["merchant"]:
-        mb_cat = _membrain_categorize(result["merchant"])
-        if mb_cat:
-            result["category"] = mb_cat
-            result["parsed_by"] = "regex+membrain"
+        local_category = _local_categorize(result["merchant"])
+        if local_category:
+            result["category"] = local_category
+            result["parsed_by"] = "regex+local"
 
     # Last resort: Claude
     if EXTERNAL_AI and (not result["category"] or not result["merchant"]):

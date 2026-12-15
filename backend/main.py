@@ -1,5 +1,5 @@
 """
-main.py — HisaabAI FastAPI Backend
+main.py — CatMoney FastAPI Backend
 Run from the project root: python -X utf8 backend/main.py
 Docs: http://localhost:8080/docs
 """
@@ -7,12 +7,13 @@ Docs: http://localhost:8080/docs
 from typing import Optional
 
 from agent import (
-    ask_hisaabai,
+    ai_status,
+    ask_catmoney,
     create_savings_plan,
     detect_and_explain_patterns,
     generate_monthly_report,
 )
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from config import ROOT, server_port
@@ -33,8 +34,8 @@ from pydantic import BaseModel
 from sms_parser import parse_sms, parse_sms_batch
 
 app = FastAPI(
-    title="HisaabAI",
-    description="Memory-driven personal finance consultant — powered by Alpha Nimble Mem-Brain",
+    title="CatMoney",
+    description="Local transaction tracking, spending summaries and savings goals",
     version="1.0.0",
 )
 
@@ -128,17 +129,16 @@ class SearchRequest(BaseModel):
 
 @app.get("/")
 def root():
-    alive = health_check()
-    return {
-        "app": "HisaabAI",
-        "mem_brain": "connected" if alive else "unreachable",
-        "docs": "/docs",
-    }
+    return {"app": "CatMoney", "dashboard": "/dashboard/", "docs": "/docs", "health": "/health"}
 
 
 @app.get("/health")
-def health():
-    return {"mem_brain_alive": health_check()}
+def health(response: Response):
+    storage = health_check()
+    response.headers["Cache-Control"] = "no-store"
+    if storage == "unreadable":
+        response.status_code = 503
+    return {"app": "CatMoney", "storage": storage, "ai": ai_status()}
 
 
 @app.get("/stats")
@@ -154,7 +154,7 @@ def stats():
 
 @app.post("/sms/ingest")
 def ingest_batch(batch: SMSBatch):
-    """Parse and store a batch of SMS messages into Mem-Brain."""
+    """Parse and store a batch of SMS messages locally."""
     sms_list = [{"id": s.id, "text": s.text, "date": s.date} for s in batch.messages]
     parsed = parse_sms_batch(sms_list)
     stored = ingest_transactions(parsed)
@@ -179,7 +179,7 @@ def ingest_single(sms: SingleSMS):
 @app.post("/goal")
 def add_goal(req: GoalRequest):
     result = store_goal(req.goal_text, req.target_amount, req.deadline)
-    return {"message": "Goal stored in Mem-Brain", "memory": result}
+    return {"message": "Goal stored locally", "memory": result}
 
 
 @app.post("/event")
@@ -205,7 +205,7 @@ def monthly_summary(month: str):
 @app.get("/report/{month}")
 def monthly_report(month: str):
     """
-    AI-generated contextual monthly report backed by Mem-Brain graph.
+    Monthly report using local records and optional AI.
     """
     try:
         return generate_monthly_report(month)
@@ -216,7 +216,7 @@ def monthly_report(month: str):
 @app.get("/patterns")
 def spending_patterns():
     """
-    Detect non-obvious spending patterns using Mem-Brain hub nodes + interpreted search.
+    Summarize recent spending patterns.
     """
     try:
         return detect_and_explain_patterns()
@@ -298,7 +298,7 @@ def goal_tracker_advice(req: GoalTrackerAdviceRequest):
             "2. one behavior to stop this week, "
             "3. one exact move to recover the goal on the next checkpoint."
         )
-        advice, _history = ask_hisaabai(prompt, history=[])
+        advice, _history = ask_catmoney(prompt, history=[])
         return {"advice": advice}
     except Exception as e:
         raise HTTPException(500, str(e))
@@ -311,11 +311,11 @@ def goal_tracker_advice(req: GoalTrackerAdviceRequest):
 def chat(req: ChatRequest):
     """
     Conversational finance assistant.
-    Mem-Brain provides the memory context; Claude generates the response.
+    Answer using local records and optional OpenRouter assistance.
     """
     try:
         history = _sessions.get(req.session_id, [])
-        answer, updated = ask_hisaabai(req.question, history)
+        answer, updated = ask_catmoney(req.question, history)
         _sessions[req.session_id] = updated
         return {
             "question": req.question,
@@ -326,13 +326,13 @@ def chat(req: ChatRequest):
         raise HTTPException(500, str(e))
 
 
-# ── Raw Mem-Brain search (useful for demo/debugging) ─────────────────────────
+# ── Local record search (useful for demo/debugging) ─────────────────────────
 
 
 @app.post("/search")
 def raw_search(req: SearchRequest):
     """
-    Direct semantic search over Mem-Brain. Useful for demo and debugging.
+    List recent records with optional tag filtering.
     """
     try:
         result = search_interpreted(

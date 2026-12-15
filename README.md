@@ -32,6 +32,16 @@ Chart.js, D3, icons and fonts from public CDNs, so full rendering needs internet
 access. Open the dashboard URL through the server instead of opening index.html
 directly.
 
+## Check system status
+
+The dashboard refreshes status every 30 seconds, on focus and after assistant
+requests. The CatMoney API now reports `storage` and `ai` at `GET /health`
+instead of the old Mem-Brain connection flag. Empty storage is normal on a
+first run. Unreadable storage returns HTTP 503. Back up the file before repair.
+The check reads local JSON without testing writes or contacting OpenRouter.
+AI status describes configuration or the last request in this server process.
+It cannot guarantee the next request will succeed.
+
 ## Load the demo once
 
 In a second PowerShell window at the repository root, run the following against
